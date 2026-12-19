@@ -1,1359 +1,1095 @@
-import os
-import shutil
-import html
-import copy
-import re
-import warnings
+# -*- coding: utf-8 -*-
+# ==============================================================================
+# 1. Date     : 16/12/2569 BE (16 December 2026 CE)
+# 2. File     : Program.py
+# 3. Version  : 5.4
+# 4. Credits  : Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
+#               Original by RVC-Project
+# 5. Location : Program.py (Project Root Directory)
+# 6. Changes  :
+#    - v4.5: Enhanced Async Process Guard, Smart Batch Resume & Gradio 4/5 Compatibility.
+#    - v4.7: Enforced 6-field header, wired SubprocessManager (register/unregister + Windows
+#            taskkill tree) into training subprocesses, replaced legacy Gradio 3 update dicts
+#            with gr.update(), added Windows UTF-8/DLL & safe fairseq guards, added _sanitize_path
+#            across inference/UVR5/training/ONNX, and aligned UI font/version to standards.
+#    - v4.8: Fixed SyntaxWarning (\p escape), integrated SessionBackupManager (auto-save/restore
+#            in logs/session_backups), BackgroundJobManager (persistent detached jobs + reconnect),
+#            added OpenUtau Voicebank Maker tab (\For OpenUtau VB Making\A Voicebank File,
+#            strict Render vs VB folder separation, mandatory oto.ini carry-over), and
+#            configured all-day Gradio queue keep-alive.
+#    - v5.1: Fixed logging.basicConfig order (force=True), added atexit subprocess
+#            cleanup, preserved ::1 in NO_PROXY, guarded _batch_render_lock in
+#            background mode, fixed DirectML F0 live log polling, clamped np7/spk_id,
+#            added Step 1/2 error gates in train1key, hardened FAISS float32/npy
+#            filtering, and improved _find_available_port bind check.
+#    - v5.2: Guarded optional python-dotenv import with actionable warning and
+#            lightweight built-in .env fallback so missing dotenv never aborts boot.
+#    - v5.3: Added _WinProactorConnectionResetFilter on asyncio logger on Windows
+#            to suppress harmless _ProactorBasePipeTransport._call_connection_lost
+#            WinError 10054 disconnect noise without hiding real asyncio errors.
+#    - v5.4: Detached all long-running tasks (Single/Batch Render, UVR5, Preprocess,
+#            Extract Features, Train Model, Train Index, One-Click Train) into
+#            BackgroundJobManager (daemon=False) with live stream polling and
+#            session/job restore on browser reconnect.
+# ==============================================================================
 
-warnings.filterwarnings(
-    "ignore",
-    message=r"pkg_resources is deprecated as an API.*",
-    category=UserWarning,
-)
-
-# Offline WebUI keeps the CUDA Graph implementation available, but remains
-# eager by default. Set RVC_OFFLINE_CUDA_GRAPH=1 to opt in for benchmarking or
-# controlled deployments.
-_offline_cuda_graph = os.environ.get("RVC_OFFLINE_CUDA_GRAPH", "0") == "1"
-os.environ["RVC_CUDA_GRAPH"] = "1" if _offline_cuda_graph else "0"
-
-os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
-os.environ.setdefault("no_proxy", "localhost, 127.0.0.1, ::1")
-os.environ.setdefault("weight_root", "assets/weights")
-os.environ.setdefault("weight_pymss_root", "assets/pymss_weights")
-os.environ.setdefault("index_root", "logs")
-os.environ.setdefault("outside_index_root", "assets/indices")
-os.environ.setdefault("rmvpe_root", "assets/rmvpe")
-
-now_dir = os.getcwd()
-tmp = os.path.join(now_dir, "TEMP")
-os.makedirs(tmp, exist_ok=True)
-os.environ["TEMP"] = tmp
-for name in os.listdir(tmp):
-    if name == "jieba.cache":
-        continue
-    path = os.path.join(tmp, name)
-    delete = (
-        os.remove if os.path.isfile(path) or os.path.islink(path) else shutil.rmtree
-    )
-    try:
-        delete(path)
-    except Exception as error:
-        print(str(error))
-
-from configs.config import Config, GPU_INDEX, GPU_INFOS, GPU_MEMORY, IS_GPU
-from infer.vc.modules import VC
-from infer.vc.utils import get_index_path_from_model
-from tools.pymss_webui import (
-    PYMSS_MODEL_CHOICES,
-    get_model_info,
-    pymss_separate as _pymss_separate_core,
-    stop_pymss_separation as _stop_pymss_separation_core,
-)
-from tools.file_io import read_text
-from tools.process_utils import kill_process_tree
-from tools.multispeaker import (
-    ManifestError,
-    build_manifest_from_root,
-    build_manifest_from_rows,
-    load_manifest,
-    write_manifest,
-)
-from train.process_ckpt import (
-    change_info,
-    extract_small_model,
-    merge,
-    show_info,
-)
-from i18n.i18n import I18nAuto
-import torch, platform
-import numpy as np
-import gradio as gr
-import pathlib
+import argparse
+import atexit
+import gc
 import json
-from time import sleep
-from subprocess import Popen
-from random import shuffle
-import traceback
-import threading
 import logging
+import os
+import pathlib
+import shutil
 import socket
 import subprocess
-import time
+import sys
+import threading
+import traceback
+import warnings
+from collections import deque
+from random import shuffle
+from subprocess import Popen
+from time import sleep
+from typing import List
 
+warnings.filterwarnings("ignore")
 
-logging.getLogger("numba").setLevel(logging.WARNING)
-logging.getLogger("httpx").setLevel(logging.WARNING)
-
-logger = logging.getLogger(__name__)
-
-
-def find_available_port(start_port, host="0.0.0.0"):
-    """Return the first bindable TCP port at or above ``start_port``."""
-    if not 1 <= start_port <= 65535:
-        raise ValueError(f"Port must be between 1 and 65535, got {start_port}.")
-
-    for port in range(start_port, 65536):
+# บังคับการเข้ารหัส UTF-8 สำหรับ Console บน Windows ป้องกัน UnicodeEncodeError
+for _stream_name in ("stdout", "stderr"):
+    _stream = getattr(sys, _stream_name, None)
+    if _stream is not None and hasattr(_stream, "reconfigure"):
         try:
-            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-                sock.bind((host, port))
-            return port
-        except OSError:
-            continue
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
 
-    raise OSError(
-        f"No available TCP port from {start_port} through 65535; WebUI was not started."
+# 1. Environment & Path Setup
+now_dir = os.path.dirname(os.path.abspath(__file__))
+os.chdir(now_dir)
+if now_dir not in sys.path:
+    sys.path.insert(0, now_dir)
+if now_dir not in os.environ.get("PATH", "").split(os.pathsep):
+    os.environ["PATH"] = now_dir + os.pathsep + os.environ.get("PATH", "")
+
+# ลงทะเบียน DLL Search Directories สำหรับ Embedded Python บน Windows
+if os.name == "nt" and hasattr(os, "add_dll_directory"):
+    for _dll_rel in ("", "runtime", os.path.join("runtime", "Library", "bin")):
+        _dll_dir = os.path.join(now_dir, _dll_rel) if _dll_rel else now_dir
+        if os.path.isdir(_dll_dir):
+            try:
+                os.add_dll_directory(_dll_dir)
+            except Exception:
+                pass
+
+os.environ.setdefault("GRADIO_ANALYTICS_ENABLED", "False")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+os.environ["NO_PROXY"] = "localhost,127.0.0.1,0.0.0.0,::1"
+os.environ["no_proxy"] = "localhost,127.0.0.1,0.0.0.0,::1"
+
+import faiss
+import gradio as gr
+import numpy as np
+import torch
+from sklearn.cluster import MiniBatchKMeans
+
+try:
+    from dotenv import load_dotenv
+except ImportError as _dotenv_err:
+    logging.warning(
+        f"[WRN] python-dotenv is not installed ({_dotenv_err}). "
+        "Suggested action: run Install-File.bat or Install_Missing_Tools.bat. "
+        "Using built-in .env fallback."
     )
 
-
-def is_gradio_port_in_use_error(error, port):
-    """Recognize Gradio's explicit-port conflict without hiding other launch errors."""
-    return str(error).startswith(f"Port {port} is in use.")
-
-
-def launch_webui_with_port_fallback(app, config):
-    """Launch Gradio, increasing the requested port until startup succeeds."""
-    next_port = config.listen_port
-    queued_app = app.queue(concurrency_count=511, max_size=1022)
-    while True:
-        config.listen_port = find_available_port(next_port)
-        if config.listen_port != next_port:
-            logger.warning(
-                "Port %s is occupied; trying port %s instead.",
-                next_port,
-                config.listen_port,
-            )
+    def load_dotenv(dotenv_path=None, **_kwargs):
+        """Lightweight fallback .env loader when python-dotenv is unavailable."""
+        if not dotenv_path or not os.path.isfile(dotenv_path):
+            return False
         try:
-            queued_app.launch(
-                server_name="0.0.0.0",
-                inbrowser=not config.noautoopen,
-                server_port=config.listen_port,
-                quiet=True,
-            )
-            return config.listen_port
-        except OSError as error:
-            if not is_gradio_port_in_use_error(error, config.listen_port):
-                raise
-            if config.listen_port == 65535:
-                raise OSError(
-                    "No available TCP port through 65535; WebUI was not started."
-                ) from error
-            logger.warning(
-                "Port %s became occupied while Gradio was starting; trying the next port.",
-                config.listen_port,
-            )
-            next_port = config.listen_port + 1
+            with open(dotenv_path, "r", encoding="utf-8") as _env_file:
+                for _raw_line in _env_file:
+                    _line = _raw_line.strip()
+                    if not _line or _line.startswith("#") or "=" not in _line:
+                        continue
+                    _key, _val = _line.split("=", 1)
+                    _key = _key.strip()
+                    if _key.startswith("export "):
+                        _key = _key[7:].strip()
+                    _val = _val.strip().strip('"').strip("'")
+                    if _key:
+                        os.environ.setdefault(_key, _val)
+            return True
+        except OSError as _read_err:
+            logging.warning(f"[WRN] Failed to read .env file '{dotenv_path}': {_read_err}")
+            return False
 
-runtime_dirs = (
-    os.path.join(now_dir, "logs"),
-    os.environ["weight_root"],
-    os.environ["weight_pymss_root"],
-    os.environ["index_root"],
-    os.environ["outside_index_root"],
-    os.environ["rmvpe_root"],
-    os.path.join(now_dir, "assets", "hubert_base"),
-    os.path.join(now_dir, "assets", "pretrained"),
-    os.path.join(now_dir, "assets", "pretrained_v2"),
+try:
+    import fairseq
+except Exception as _fairseq_err:
+    fairseq = None
+    logging.warning(f"[WRN] fairseq import warning during startup: {_fairseq_err}")
+
+load_dotenv(os.path.join(now_dir, ".env"))
+
+DEFAULT_WEIGHT_ROOT = os.path.join(now_dir, "assets", "weights")
+DEFAULT_INDEX_ROOT = os.path.join(now_dir, "logs")
+DEFAULT_UVR5_ROOT = os.path.join(now_dir, "assets", "uvr5_weights")
+DEFAULT_RMVPE_ROOT = os.path.join(now_dir, "assets", "rmvpe")
+
+os.environ.setdefault("weight_root", DEFAULT_WEIGHT_ROOT)
+os.environ.setdefault("index_root", DEFAULT_INDEX_ROOT)
+os.environ.setdefault("weight_uvr5_root", DEFAULT_UVR5_ROOT)
+os.environ.setdefault("rmvpe_root", DEFAULT_RMVPE_ROOT)
+
+
+def _sanitize_path(raw_path: str) -> str:
+    """ล้างเครื่องหมายคำพูดและช่องว่างส่วนเกินออกจากเส้นทางไฟล์ Windows (Copy as path Safe)"""
+    if not raw_path or not isinstance(raw_path, str):
+        return ""
+    cleaned = raw_path.strip().strip('"').strip("'").strip()
+    if len(cleaned) > 3 and cleaned.endswith(("\\", "/")):
+        cleaned = cleaned.rstrip("\\/")
+    return cleaned
+
+
+def _parse_cli_args():
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--port", type=int, default=None)
+    parser.add_argument("--pycmd", type=str, default=None)
+    parser.add_argument("--colab", action="store_true", default=False)
+    parser.add_argument("--noparallel", action="store_true", default=False)
+    args, _ = parser.parse_known_args()
+    return args
+
+
+cli_args = _parse_cli_args()
+BUNDLED_PYTHON = os.path.join(now_dir, "runtime", "python.exe")
+PYTHON_EXE = (
+    _sanitize_path(cli_args.pycmd)
+    if cli_args.pycmd
+    else (BUNDLED_PYTHON if os.path.exists(BUNDLED_PYTHON) else sys.executable)
 )
-for runtime_dir in runtime_dirs:
-    os.makedirs(runtime_dir, exist_ok=True)
-warnings.filterwarnings("ignore")
+
+from configs.config import Config
+from i18n.i18n import I18nAuto
+from infer.lib.train.process_ckpt import change_info, extract_small_model, merge, show_info
+from infer.modules.openutau_vb_maker import (
+    DEFAULT_VB_SOURCE_REL,
+    resolve_vb_source_dir,
+    run_openutau_vb_pipeline,
+    scan_voicebank_source,
+)
+from infer.modules.session_manager import BackgroundJobManager, SessionBackupManager
+from infer.modules.uvr5.modules import uvr
+from infer.modules.vc.modules import VC
+from utils import PoliteLogger
+
+try:
+    from fairseq.data.dictionary import Dictionary
+    if hasattr(torch.serialization, "add_safe_globals"):
+        torch.serialization.add_safe_globals([Dictionary])
+except Exception as e:
+    logging.warning(f"[INF] Could not register safe globals for fairseq: {e}")
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+    force=True,
+)
+for lib in ["numba", "httpx", "gradio", "fairseq"]:
+    logging.getLogger(lib).setLevel(logging.ERROR)
+
+
+class _WinProactorConnectionResetFilter(logging.Filter):
+    """Suppress harmless Windows Proactor WinError 10054 client-disconnect noise."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.exc_info and isinstance(record.exc_info[1], ConnectionResetError):
+            exc = record.exc_info[1]
+            if getattr(exc, "winerror", None) in (10054, None) and (
+                "_ProactorBasePipeTransport._call_connection_lost" in record.getMessage()
+            ):
+                return False
+        return True
+
+
+if os.name == "nt":
+    logging.getLogger("asyncio").addFilter(_WinProactorConnectionResetFilter())
+
+logger = logging.getLogger("DELTA_RVC_WEBUI")
 torch.manual_seed(114514)
 
+if torch.cuda.is_available():
+    try:
+        torch.backends.cudnn.benchmark = True
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
+        logger.info("[INF] CUDA TF32 and cuDNN benchmark enabled.")
+    except Exception as e:
+        logger.warning(f"[WRN] CUDA flags failed: {e}")
+else:
+    cpu_threads = max(1, min(4, os.cpu_count() or 2))
+    torch.set_num_threads(cpu_threads)
+
+tmp = os.path.join(now_dir, "TEMP")
+shutil.rmtree(tmp, ignore_errors=True)
+for d in [tmp, DEFAULT_INDEX_ROOT, DEFAULT_WEIGHT_ROOT, DEFAULT_UVR5_ROOT, DEFAULT_RMVPE_ROOT]:
+    os.makedirs(d, exist_ok=True)
+os.environ["TEMP"] = tmp
 
 config = Config()
-vc = VC(config)
+if cli_args.port is not None:
+    config.listen_port = cli_args.port
+if cli_args.colab:
+    config.iscolab = True
+if cli_args.noparallel:
+    config.noparallel = True
 
+vc = VC(config)
+session_mgr = SessionBackupManager(now_dir)
+job_mgr = BackgroundJobManager(now_dir)
+
+if config.dml is True and fairseq is not None:
+    def forward_dml(ctx, x, scale):
+        ctx.scale = scale
+        return x.clone().detach()
+    fairseq.modules.grad_multiply.GradMultiply.forward = forward_dml
 
 i18n = I18nAuto()
-logger.info(i18n)
-print(
-    i18n("当前设备：%s | 推理精度：%s") % (config.device, config.dtype),
-    flush=True,
-)
-# GPU filtering and precision rules are shared with inference/extraction/training.
-gpu_infos = list(GPU_INFOS)
-gpu_indices = sorted(GPU_INDEX)
-if_gpu_ok = IS_GPU
-if if_gpu_ok:
-    gpu_info = "\n".join(gpu_infos)
-    default_batch_size = max(1, int(min(GPU_MEMORY[i] for i in gpu_indices)) // 2)
-else:
-    gpu_info = i18n("很遗憾您这没有能用的显卡来支持您训练")
-    default_batch_size = 1
-gpus = "-".join(str(i) for i in gpu_indices)
-feature_gpus = "%s-%s" % (gpus, gpus) if gpus else ""
-default_training_f0_method = "rmvpe" if IS_GPU else "pm"
+
+weight_root = os.getenv("weight_root") or DEFAULT_WEIGHT_ROOT
+weight_uvr5_root = os.getenv("weight_uvr5_root") or DEFAULT_UVR5_ROOT
+index_root = os.getenv("index_root") or DEFAULT_INDEX_ROOT
 
 
-class ToolButton(gr.Button, gr.components.FormComponent):
-    """Small button with single emoji as text, fits inside gradio forms"""
+# ==============================================================================
+# Helper Classes & Functions
+# ==============================================================================
+class SubprocessManager:
+    """จัดการ Subprocess ป้องกัน Orphaned Processes และ Deadlocks"""
+    def __init__(self):
+        self.procs: List[Popen] = []
+        self._lock = threading.Lock()
 
-    def __init__(self, **kwargs):
-        super().__init__(variant="tool", **kwargs)
+    def register(self, p: Popen) -> Popen:
+        with self._lock:
+            self.procs.append(p)
+        return p
 
-    def get_block_name(self):
-        return "button"
+    def unregister(self, p: Popen):
+        with self._lock:
+            if p in self.procs:
+                self.procs.remove(p)
+
+    def terminate_all(self):
+        with self._lock:
+            active_procs = list(self.procs)
+            self.procs.clear()
+        for p in active_procs:
+            if p.poll() is None:
+                try:
+                    if os.name == "nt":
+                        subprocess.run(
+                            ["taskkill", "/F", "/T", "/PID", str(p.pid)],
+                            capture_output=True,
+                            check=False,
+                        )
+                    else:
+                        p.terminate()
+                        sleep(0.2)
+                        if p.poll() is None:
+                            p.kill()
+                except Exception:
+                    pass
 
 
-weight_root = os.getenv("weight_root")
-weight_pymss_root = os.getenv("weight_pymss_root")
-outside_index_root = os.getenv("outside_index_root")
+subproc_mgr = SubprocessManager()
+atexit.register(subproc_mgr.terminate_all)
 
-def weight_names():
-    return sorted(
-        name for name in os.listdir(weight_root) if name.endswith(".pth")
+
+def scan_rvc_assets():
+    model_names = (
+        [e.name for e in os.scandir(weight_root) if e.is_file() and e.name.endswith(".pth")]
+        if os.path.exists(weight_root) else []
+    )
+    found_indexes = []
+    if os.path.exists(index_root):
+        for root, _, files in os.walk(index_root, topdown=False):
+            for name in files:
+                if name.endswith(".index") and "trained" not in name:
+                    found_indexes.append(os.path.join(root, name).replace("\\", "/"))
+    uvr_models = (
+        [e.name[:-4] if e.name.lower().endswith(".pth") else e.name for e in os.scandir(weight_uvr5_root)
+         if e.is_file() and (e.name.lower().endswith(".pth") or e.name.lower().endswith(".onnx"))]
+        if os.path.exists(weight_uvr5_root) else []
+    )
+    return sorted(model_names), sorted(found_indexes), sorted(uvr_models)
+
+
+names, index_paths, uvr5_names = scan_rvc_assets()
+
+
+def _tail_log_file(log_path: str, max_lines: int = 120) -> str:
+    if not log_path or not os.path.exists(log_path):
+        return ""
+    try:
+        with open(log_path, "r", encoding="utf-8", errors="replace") as f:
+            return "".join(deque(f, maxlen=max_lines))
+    except Exception as e:
+        return f"⚠️ [WRN] ไม่สามารถอ่านไฟล์ Log ได้: {e}"
+
+
+def clear_vram():
+    try:
+        if hasattr(vc, "_release_loaded_model"):
+            vc._release_loaded_model(release_hubert=True)
+        else:
+            for attr in ("net_g", "cpt", "pipeline", "hubert_model"):
+                if hasattr(vc, attr) and getattr(vc, attr) is not None:
+                    setattr(vc, attr, None)
+            gc.collect()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        if torch.cuda.is_available():
+            torch.cuda.synchronize()
+            if hasattr(torch.cuda, "ipc_collect"):
+                torch.cuda.ipc_collect()
+        return gr.update(value="✅ คืนค่า VRAM และ RAM เรียบร้อยแล้ว", visible=True)
+    except Exception as e:
+        return gr.update(value=f"⚠️ คืนค่า VRAM ไม่สมบูรณ์: {e}", visible=True)
+
+
+def vc_single_safe(
+    spk_id,
+    input_audio_path,
+    vc_transform,
+    f0_file,
+    f0method,
+    file_index,
+    file_index2,
+    index_rate,
+    filter_radius,
+    resample_sr,
+    rms_mix_rate,
+    protect,
+):
+    """ห่อหุ้ม vc.vc_single เพื่อล้างเครื่องหมายคำพูดออกจากพาธ บันทึกเซสชัน และคืน VRAM อัตโนมัติ"""
+    clean_audio = _sanitize_path(input_audio_path)
+    clean_idx1 = _sanitize_path(file_index)
+    clean_idx2 = _sanitize_path(file_index2) if isinstance(file_index2, str) else file_index2
+
+    session_mgr.save_fields({
+        "input_audio0": clean_audio,
+        "vc_transform0": vc_transform,
+        "f0method0": f0method,
+        "file_index1": clean_idx1,
+        "index_rate1": index_rate,
+        "filter_radius0": filter_radius,
+        "resample_sr0": resample_sr,
+        "rms_mix_rate0": rms_mix_rate,
+        "protect0": protect,
+    })
+
+    if not clean_audio:
+        return PoliteLogger.input_error("missing_input", "ไฟล์เสียงต้นฉบับ"), None
+    if not os.path.isfile(clean_audio):
+        return (
+            PoliteLogger.input_error(
+                "invalid_input_reason", reason=f"ไม่พบไฟล์ที่ {clean_audio}"
+            ),
+            None,
+        )
+    if clean_idx1 and not os.path.isfile(clean_idx1):
+        return PoliteLogger.input_error("invalid_index"), None
+    try:
+        safe_spk = int(spk_id)
+    except (TypeError, ValueError):
+        safe_spk = 0
+    try:
+        return vc.vc_single(
+            safe_spk,
+            clean_audio,
+            vc_transform,
+            f0_file,
+            f0method,
+            clean_idx1,
+            clean_idx2,
+            index_rate,
+            filter_radius,
+            resample_sr,
+            rms_mix_rate,
+            protect,
+        )
+    finally:
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+
+
+def uvr_safe(model_name, inp_root, save_root_vocal, paths, save_root_ins, agg, format0):
+    """ห่อหุ้ม uvr เพื่อล้างเครื่องหมายคำพูดออกจากพาธโฟลเดอร์ บันทึกเซสชัน และคืน VRAM หลังแยกเสียง"""
+    clean_inp = _sanitize_path(inp_root)
+    if not model_name:
+        yield "❌ [ERR] กรุณาเลือกโมเดล UVR5 ก่อนเริ่มการแยกเสียง"
+        return
+    if not clean_inp and not paths:
+        yield "❌ [ERR] กรุณาระบุโฟลเดอร์เสียงต้นฉบับ หรืออัปโหลดไฟล์เสียง"
+        return
+    clean_vocal = _sanitize_path(save_root_vocal) or "opt"
+    clean_ins = _sanitize_path(save_root_ins) or "opt"
+    session_mgr.save_fields({
+        "dir_wav_input": clean_inp,
+        "opt_vocal_root": clean_vocal,
+        "opt_ins_root": clean_ins,
+        "format0": format0,
+    })
+    try:
+        yield from uvr(model_name, clean_inp, clean_vocal, paths, clean_ins, agg, format0)
+    finally:
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+
+
+def _normalize_rendered_filenames(target_folder: str):
+    if not target_folder or not os.path.exists(target_folder):
+        return
+    valid_exts = {".wav", ".flac", ".mp3", ".m4a", ".ogg"}
+    for entry in os.scandir(target_folder):
+        if not entry.is_file():
+            continue
+        file = entry.name
+        full_old = entry.path
+        ext = os.path.splitext(file)[1].lower()
+        if ext in valid_exts:
+            stem = file[:-len(ext)]
+            if stem.lower().endswith(ext):
+                clean_stem_name = stem[:-len(ext)]
+                candidate = os.path.join(target_folder, f"{clean_stem_name}{ext}")
+                counter = 1
+                while os.path.exists(candidate) and candidate != full_old:
+                    candidate = os.path.join(target_folder, f"{clean_stem_name}_{counter}{ext}")
+                    counter += 1
+                if full_old != candidate:
+                    try:
+                        os.rename(full_old, candidate)
+                    except OSError:
+                        pass
+
+
+_batch_render_lock = threading.Lock()
+
+
+def batch_render_tracker(
+    model_name, spk_id, dir_input, opt_input, inputs, vc_transform,
+    f0method, file_index, file_index2, index_rate, filter_radius,
+    resample_sr, rms_mix_rate, protect, format1,
+):
+    if not model_name:
+        yield PoliteLogger.input_error("missing_value", "โมเดลเสียงเป้าหมาย (.pth)")
+        return
+
+    clean_dir_input = _sanitize_path(dir_input)
+    clean_opt_input = _sanitize_path(opt_input)
+    clean_idx1 = _sanitize_path(file_index)
+    clean_idx2 = _sanitize_path(file_index2) if isinstance(file_index2, str) else file_index2
+
+    session_mgr.save_fields({
+        "dir_input": clean_dir_input,
+        "opt_input": clean_opt_input,
+        "vc_transform1": vc_transform,
+        "f0method1": f0method,
+        "file_index3": clean_idx1,
+        "index_rate2": index_rate,
+        "filter_radius1": filter_radius,
+        "resample_sr1": resample_sr,
+        "rms_mix_rate1": rms_mix_rate,
+        "protect1": protect,
+        "format1": format1,
+    })
+
+    if not clean_dir_input and not inputs:
+        yield PoliteLogger.input_error("missing_input", "โฟลเดอร์ต้นฉบับ")
+        return
+    if clean_dir_input and not os.path.isdir(clean_dir_input):
+        yield PoliteLogger.input_error(
+            "invalid_input_reason", reason="ไม่พบโฟลเดอร์ต้นฉบับที่ระบุ"
+        )
+        return
+    if not clean_opt_input:
+        yield PoliteLogger.input_error("missing_output", "โฟลเดอร์ส่งออก")
+        return
+
+    if not _batch_render_lock.acquire(blocking=False):
+        yield PoliteLogger.queue_status("working")
+        return
+
+    try:
+        try:
+            safe_spk_id = int(spk_id) if spk_id else 0
+        except (TypeError, ValueError):
+            safe_spk_id = 0
+        if clean_opt_input:
+            os.makedirs(clean_opt_input, exist_ok=True)
+
+        generator = vc.vc_multi(
+            safe_spk_id, clean_dir_input, clean_opt_input, inputs, vc_transform,
+            f0method, clean_idx1, clean_idx2, index_rate, filter_radius,
+            resample_sr, rms_mix_rate, protect, format1,
+        )
+        log_history = deque(maxlen=30)
+        file_counter = 0
+        prev_lines_seen = 0
+
+        yield PoliteLogger.render_start()
+        for log in generator:
+            lines = str(log).splitlines()
+            new_lines = lines[prev_lines_seen:]
+            prev_lines_seen = len(lines)
+
+            for ln in new_lines:
+                if not ln.strip():
+                    continue
+                if "->" in ln:
+                    file_counter += 1
+                    log_history.appendleft(f"🎙️ [{file_counter}] {ln.strip()}")
+                else:
+                    log_history.appendleft(ln.strip())
+
+            yield "🟢 สถานะการเรนเดอร์แบบชุด (RVC Batch Render Tracker):\n" + "=" * 56 + "\n" + "\n".join(log_history)
+
+        _normalize_rendered_filenames(clean_opt_input)
+        log_history.appendleft(f"\n🎉 [INF] เรนเดอร์เสร็จสิ้นทั้งหมด {file_counter} ไฟล์")
+        yield "🟢 สถานะการเรนเดอร์แบบชุด (RVC Batch Render Tracker):\n" + "=" * 56 + "\n" + "\n".join(log_history)
+
+    except Exception as e:
+        yield f"❌ [ERR] เกิดข้อผิดพลาดระหว่างการเรนเดอร์: {e}\n{traceback.format_exc()}"
+    finally:
+        _batch_render_lock.release()
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+
+
+def start_batch_render_background(
+    model_name, spk_id, dir_input, opt_input, vc_transform,
+    f0method, file_index, file_index2, index_rate, filter_radius,
+    resample_sr, rms_mix_rate, protect, format1,
+):
+    """รันงาน Batch Render แบบ Background Persistent (ปิดหน้าเว็บได้ งานยังคงเดินต่อจนจบ)"""
+    clean_dir_input = _sanitize_path(dir_input)
+    clean_opt_input = _sanitize_path(opt_input)
+    clean_idx1 = _sanitize_path(file_index)
+    clean_idx2 = _sanitize_path(file_index2) if isinstance(file_index2, str) else file_index2
+
+    session_mgr.save_fields({
+        "dir_input": clean_dir_input,
+        "opt_input": clean_opt_input,
+        "vc_transform1": vc_transform,
+        "f0method1": f0method,
+        "file_index3": clean_idx1,
+        "index_rate2": index_rate,
+        "filter_radius1": filter_radius,
+        "resample_sr1": resample_sr,
+        "rms_mix_rate1": rms_mix_rate,
+        "protect1": protect,
+        "format1": format1,
+    })
+
+    if not model_name:
+        return "❌ [ERR] กรุณาเลือกโมเดลเสียงเป้าหมาย (.pth) ก่อนเริ่มงานพื้นหลัง"
+    if not clean_dir_input or not os.path.isdir(clean_dir_input):
+        return f"❌ [ERR] ไม่พบโฟลเดอร์ต้นฉบับ: {clean_dir_input}"
+
+    def _bg_batch_worker(log_cb, cancel_event):
+        if not _batch_render_lock.acquire(blocking=False):
+            log_cb("⚠️ [WRN] มีงานเรนเดอร์กำลังทำงานอยู่แล้ว กรุณารอสักครู่")
+            return
+        try:
+            _run_bg_batch_inner(log_cb, cancel_event)
+        finally:
+            _batch_render_lock.release()
+
+    def _run_bg_batch_inner(log_cb, cancel_event):
+        if clean_opt_input:
+            os.makedirs(clean_opt_input, exist_ok=True)
+        try:
+            safe_spk = int(spk_id) if spk_id else 0
+        except (TypeError, ValueError):
+            safe_spk = 0
+        gen = vc.vc_multi(
+            safe_spk, clean_dir_input, clean_opt_input, None, vc_transform,
+            f0method, clean_idx1, clean_idx2, index_rate, filter_radius,
+            resample_sr, rms_mix_rate, protect, format1,
+        )
+        prev_seen = 0
+        for log_msg in gen:
+            if cancel_event.is_set():
+                if hasattr(vc, "cancel_render"):
+                    vc.cancel_render()
+                log_cb("🛑 ยกเลิกงานเรนเดอร์พื้นหลังแล้ว")
+                break
+            lines = str(log_msg).splitlines()
+            for ln in lines[prev_seen:]:
+                if ln.strip():
+                    log_cb(ln.strip())
+            prev_seen = len(lines)
+        _normalize_rendered_filenames(clean_opt_input)
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+
+    return job_mgr.start_job(
+        job_key="batch_render",
+        title=f"RVC Batch Render ({model_name})",
+        target_fn=_bg_batch_worker,
     )
 
 
-def refresh_weight_choices(previous_names=None, force=False):
-    current_names = tuple(weight_names())
-    if force or current_names != previous_names:
-        return current_names, change_choices()
-    return current_names, {"__type__": "update"}
+def safe_cancel_process():
+    subproc_mgr.terminate_all()
+    job_mgr.cancel_all()
+    if hasattr(vc, "cancel_render"):
+        vc.cancel_render()
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+    return PoliteLogger.queue_status("cancelled")
 
 
-names = weight_names()
-pymss_names = PYMSS_MODEL_CHOICES
+def _stream_bg_job(job_key: str, poll_interval: float = 0.6):
+    """Stream live status from a detached BackgroundJobManager job while browser is open."""
+    while True:
+        job = job_mgr.get_job(job_key)
+        yield job_mgr.get_status_text(job_key)
+        if not job or job.get("status") != "running":
+            break
+        sleep(poll_interval)
+
+
+def _run_generator_in_bg(job_key: str, title: str, gen_factory, on_done=None):
+    """Run any generator-based task in a daemon=False background thread that survives browser close."""
+    def _worker(log_cb, cancel_event):
+        prev_lines = 0
+        try:
+            for msg in gen_factory():
+                if cancel_event.is_set():
+                    log_cb("🛑 ยกเลิกงานแล้ว")
+                    break
+                msg_str = str(msg or "")
+                job_mgr.set_live_output(job_key, msg_str)
+                lines = msg_str.splitlines()
+                for ln in lines[prev_lines:]:
+                    if ln.strip():
+                        log_cb(ln.strip())
+                prev_lines = len(lines)
+        finally:
+            if on_done is not None:
+                on_done()
+            gc.collect()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+
+    job_mgr.start_job(job_key=job_key, title=title, target_fn=_worker)
+    yield from _stream_bg_job(job_key)
+
+
+def vc_single_bg(
+    spk_id,
+    input_audio_path,
+    vc_transform,
+    f0_file,
+    f0method,
+    file_index,
+    file_index2,
+    index_rate,
+    filter_radius,
+    resample_sr,
+    rms_mix_rate,
+    protect,
+):
+    """Run single-file RVC inference in a detached background job so it completes even if browser closes."""
+    def _worker(log_cb, cancel_event):
+        res_info, res_audio = vc_single_safe(
+            spk_id, input_audio_path, vc_transform, f0_file, f0method,
+            file_index, file_index2, index_rate, filter_radius,
+            resample_sr, rms_mix_rate, protect,
+        )
+        job_mgr.set_live_output("single_render", str(res_info or ""))
+        log_cb(str(res_info or "Done"))
+        return (res_info, res_audio)
+
+    job_mgr.start_job(
+        job_key="single_render",
+        title=f"RVC Single Render ({os.path.basename(_sanitize_path(input_audio_path) or 'audio')})",
+        target_fn=_worker,
+    )
+    while True:
+        job = job_mgr.get_job("single_render")
+        if not job or job.get("status") != "running":
+            res = job.get("result") if job else None
+            if isinstance(res, tuple) and len(res) == 2:
+                yield res[0], res[1]
+            else:
+                yield job_mgr.get_status_text("single_render"), None
+            break
+        yield job_mgr.get_status_text("single_render"), None
+        sleep(0.5)
+
+
+def uvr_bg(model_name, inp_root, save_root_vocal, paths, save_root_ins, agg, format0):
+    yield from _run_generator_in_bg(
+        job_key="uvr",
+        title=f"UVR5 Separation ({model_name or 'UVR5'})",
+        gen_factory=lambda: uvr_safe(model_name, inp_root, save_root_vocal, paths, save_root_ins, agg, format0),
+    )
+
+
+def batch_render_bg(*args):
+    model_name = args[0] if args else "RVC"
+    yield from _run_generator_in_bg(
+        job_key="batch_render",
+        title=f"RVC Batch Render ({model_name or 'RVC'})",
+        gen_factory=lambda: batch_render_tracker(*args),
+    )
+
+
+def preprocess_dataset_bg(trainset_dir, exp_dir, sr, n_p):
+    yield from _run_generator_in_bg(
+        job_key="train_preprocess",
+        title=f"Preprocess ({exp_dir or 'dataset'})",
+        gen_factory=lambda: preprocess_dataset(trainset_dir, exp_dir, sr, n_p),
+    )
+
+
+def extract_f0_feature_bg(gpus, n_p, f0method, if_f0, exp_dir, version19, gpus_rmvpe):
+    yield from _run_generator_in_bg(
+        job_key="train_feature",
+        title=f"Extract F0/Feature ({exp_dir or 'dataset'})",
+        gen_factory=lambda: extract_f0_feature(gpus, n_p, f0method, if_f0, exp_dir, version19, gpus_rmvpe),
+    )
+
+
+def click_train_bg(*args):
+    exp_name = args[0] if args else "model"
+    yield from _run_generator_in_bg(
+        job_key="train",
+        title=f"Train Model ({exp_name})",
+        gen_factory=lambda: click_train(*args),
+    )
+
+
+def train_index_bg(exp_dir1, version19):
+    yield from _run_generator_in_bg(
+        job_key="train",
+        title=f"Train Feature Index ({exp_dir1})",
+        gen_factory=lambda: train_index(exp_dir1, version19),
+    )
+
+
+def train1key_bg(*args):
+    exp_name = args[0] if args else "model"
+    yield from _run_generator_in_bg(
+        job_key="train",
+        title=f"One-Click Training ({exp_name})",
+        gen_factory=lambda: train1key(*args),
+    )
+
+
+def _on_select_model(sid, p0, p1):
+    res = vc.get_vc(sid, p0, p1)
+    ver = getattr(vc, "version", "v2") or "v2"
+    idx_val = (
+        res[3].get("value", "")
+        if isinstance(res, (list, tuple)) and len(res) > 3 and isinstance(res[3], dict)
+        else ""
+    )
+    if sid:
+        PoliteLogger.model_status_banner(
+            sid, version=ver, index_path=idx_val, status="พร้อมใช้งาน", to_cmd=True
+        )
+    return res
 
 
 def change_choices():
-    return {"choices": weight_names(), "__type__": "update"}
+    current_names, current_indexes, _ = scan_rvc_assets()
+    idx_upd = gr.update(choices=current_indexes)
+    return gr.update(choices=current_names), idx_upd, idx_upd
 
 
-def clean():
-    return {"value": "", "__type__": "update"}
-
-
-def selected_speaker_id(slider_value, dropdown_value):
-    value = dropdown_value if dropdown_value is not None else slider_value
-    if isinstance(value, str):
-        match = re.search(r"ID\s*[:：]\s*(\d+)\s*[)）]?\s*$", value)
-        if match:
-            return int(match.group(1))
-    return int(value)
-
-
-def normalize_index_path(file_index):
-    return (
-        str(file_index or "")
-        .strip(" ")
-        .strip('"')
-        .strip("\n")
-        .strip('"')
-        .strip(" ")
-        .replace("trained", "added")
-    )
-
-
-def report_missing_index(file_index):
-    index_path = normalize_index_path(file_index)
-    if index_path and not os.path.isfile(index_path):
-        message = i18n("索引文件不存在，将不使用索引继续推理：%s") % index_path
-        print(message, flush=True)
-        raise gr.Error(message)
-
-
-def update_speaker_index(model_name, slider_value, dropdown_value):
+def export_onnx(ModelPath, ExportedPath):
     try:
-        speaker_id = selected_speaker_id(slider_value, dropdown_value)
-    except (TypeError, ValueError):
-        speaker_id = None
-    path = get_index_path_from_model(model_name, speaker_id)
-    update = {"value": path, "__type__": "update"}
-    return update, dict(update)
+        clean_path = _sanitize_path(ModelPath)
+        if not clean_path or not os.path.exists(clean_path):
+            return "❌ [ERR] ไม่พบไฟล์โมเดล .pth กรุณาตรวจสอบเส้นทาง"
+        from infer.modules.onnx.export import export_onnx as eo
+
+        out_path = _sanitize_path(ExportedPath) if ExportedPath else clean_path.replace(".pth", ".onnx")
+        if os.path.isdir(out_path):
+            stem = os.path.splitext(os.path.basename(clean_path))[0]
+            out_path = os.path.join(out_path, f"{stem}.onnx")
+        elif not out_path.lower().endswith(".onnx"):
+            out_path += ".onnx"
+
+        os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+        eo(clean_path, out_path)
+        return f"✅ ส่งออกไฟล์สำเร็จ: {out_path}"
+    except Exception as e:
+        return f"❌ ส่งออกไม่สำเร็จ: {e}"
+
+
+# 3. RVC Training & Index Helpers / ฟังก์ชันฝึกสอนโมเดลและสร้างดัชนี RVC
+sr_dict = {"32k": 32000, "40k": 40000, "48k": 48000}
+sr_rev_dict = {"32000": "32k", "40000": "40k", "48000": "48k", "32k": "32k", "40k": "40k", "48k": "48k"}
 
-
-def update_dropdown_speaker_index(model_name, dropdown_value):
-    return update_speaker_index(model_name, 0, dropdown_value)
-
-
-def vc_single_with_speaker(slider_value, dropdown_value, *args):
-    return vc.vc_single(selected_speaker_id(slider_value, dropdown_value), *args)
-
-
-def vc_multi_with_speaker(slider_value, dropdown_value, *args):
-    yield from vc.vc_multi(selected_speaker_id(slider_value, dropdown_value), *args)
-
-
-sr_dict = {
-    "32k": 32000,
-    "40k": 40000,
-    "48k": 48000,
-}
-
-MULTISPEAKER_PAGE_SIZE = 10
-MULTISPEAKER_MAX_ROWS = 110
-
-
-def is_multispeaker_mode(training_mode):
-    return training_mode in ("多说话人", i18n("多说话人"))
-
-
-def manifest_error_text(error):
-    text = i18n(error.key)
-    return text % error.values if error.values else text
-
-
-def experiment_path(exp_name):
-    return os.path.join(now_dir, "logs", str(exp_name or "").strip())
-
-
-def prepare_multispeaker_manifest(trainset_dir, exp_name):
-    exp_path = experiment_path(exp_name)
-    try:
-        if str(trainset_dir or "").strip():
-            manifest = build_manifest_from_root(trainset_dir)
-            write_manifest(exp_path, manifest)
-            return manifest
-        return load_manifest(exp_path)
-    except ManifestError as error:
-        raise RuntimeError(manifest_error_text(error))
-
-
-def load_experiment_manifest(exp_path):
-    try:
-        return load_manifest(exp_path)
-    except ManifestError as error:
-        raise RuntimeError(manifest_error_text(error))
-
-
-def change_training_mode(training_mode):
-    multi = is_multispeaker_mode(training_mode)
-    label = (
-        i18n("多说话人训练集总文件夹路径")
-        if multi
-        else i18n("输入训练文件夹路径")
-    )
-    placeholder = i18n("留空则使用辅助页已提交的清单") if multi else ""
-    textbox_update = gr.Textbox.update(label=label, placeholder=placeholder)
-    if multi:
-        textbox_update["value"] = ""
-    return textbox_update, gr.Slider.update(visible=not multi)
-
-
-def sync_exp_name(source_value, target_value):
-    if str(source_value or "") == str(target_value or ""):
-        return gr.Textbox.update()
-    return gr.Textbox.update(value=source_value)
-
-
-def empty_multispeaker_rows():
-    rows = [["", "", "", ""] for _ in range(MULTISPEAKER_MAX_ROWS)]
-    rows[0] = ["", "", 0, 1]
-    rows[1] = ["", "", 1, 1]
-    return rows
-
-
-def sync_multispeaker_page(rows, active_count, page, values):
-    rows = [list(row) for row in (rows or empty_multispeaker_rows())]
-    while len(rows) < MULTISPEAKER_MAX_ROWS:
-        rows.append(["", "", "", ""])
-    start = int(page) * MULTISPEAKER_PAGE_SIZE
-    for slot in range(MULTISPEAKER_PAGE_SIZE):
-        index = start + slot
-        if index >= MULTISPEAKER_MAX_ROWS:
-            break
-        offset = slot * 4
-        rows[index] = [
-            values[offset],
-            values[offset + 1],
-            values[offset + 2],
-            values[offset + 3],
-        ]
-    return rows
-
-
-def multispeaker_page_updates(rows, active_count, page):
-    active_count = max(2, min(MULTISPEAKER_MAX_ROWS, int(active_count)))
-    total_pages = max(1, (active_count + MULTISPEAKER_PAGE_SIZE - 1) // MULTISPEAKER_PAGE_SIZE)
-    page = max(0, min(int(page), total_pages - 1))
-    start = page * MULTISPEAKER_PAGE_SIZE
-    updates = []
-    for slot in range(MULTISPEAKER_PAGE_SIZE):
-        index = start + slot
-        visible = index < active_count
-        row = rows[index] if index < len(rows) else ["", "", "", ""]
-        updates.extend(
-            [
-                gr.Textbox.update(value=row[0], visible=visible),
-                gr.Textbox.update(value=row[1], visible=visible),
-                gr.Number.update(
-                    value=row[2] if row[2] not in ("", None) else None,
-                    visible=visible,
-                ),
-                gr.Number.update(
-                    value=row[3] if row[3] not in ("", None) else None,
-                    visible=visible,
-                ),
-            ]
-        )
-    page_text = i18n("第%s/%s页，共%s行") % (page + 1, total_pages, active_count)
-    return tuple([rows, active_count, page, page_text] + updates)
-
-
-def change_multispeaker_page(action, rows, active_count, page, *values):
-    rows = sync_multispeaker_page(rows, active_count, page, values)
-    active_count = int(active_count)
-    page = int(page)
-    if action == "add":
-        if active_count < MULTISPEAKER_MAX_ROWS:
-            used_ids = set()
-            for row in rows[:active_count]:
-                try:
-                    speaker_id = int(float(row[2]))
-                except (TypeError, ValueError):
-                    continue
-                if 0 <= speaker_id <= 109:
-                    used_ids.add(speaker_id)
-            speaker_id = next(
-                value for value in range(110) if value not in used_ids
-            )
-            rows[active_count] = ["", "", speaker_id, 1]
-            active_count += 1
-        page = (active_count - 1) // MULTISPEAKER_PAGE_SIZE
-    elif action == "remove":
-        if active_count > 2:
-            active_count -= 1
-            rows[active_count] = ["", "", "", ""]
-        page = min(page, (active_count - 1) // MULTISPEAKER_PAGE_SIZE)
-    elif action == "previous":
-        page -= 1
-    elif action == "next":
-        page += 1
-    return multispeaker_page_updates(rows, active_count, page)
-
-
-def add_multispeaker_row(rows, active_count, page, *values):
-    return change_multispeaker_page("add", rows, active_count, page, *values)
-
-
-def remove_multispeaker_row(rows, active_count, page, *values):
-    return change_multispeaker_page("remove", rows, active_count, page, *values)
-
-
-def previous_multispeaker_page(rows, active_count, page, *values):
-    return change_multispeaker_page("previous", rows, active_count, page, *values)
-
-
-def next_multispeaker_page(rows, active_count, page, *values):
-    return change_multispeaker_page("next", rows, active_count, page, *values)
-
-
-def render_multispeaker_submit_status(message, warning=False):
-    color = "#9a6700" if warning else "#116329"
-    background = "#fff8c5" if warning else "#dafbe1"
-    return (
-        '<div class="multispeaker-submit-status" style="border-color:%s;'
-        'background:%s;color:%s;">%s</div>'
-    ) % (color, background, color, html.escape(message))
-
-
-def submit_multispeaker_rows(exp_name, rows, active_count, page, *values):
-    rows = sync_multispeaker_page(rows, active_count, page, values)
-    exp_name = str(exp_name or "").strip()
-    if not exp_name:
-        raise gr.Error(i18n("实验名不能为空"))
-    try:
-        manifest, invalid_rows = build_manifest_from_rows(rows[: int(active_count)])
-        path = write_manifest(experiment_path(exp_name), manifest)
-    except ManifestError as error:
-        raise gr.Error(manifest_error_text(error))
-    message = i18n("多说话人训练集清单已保存：%s；有效音频%s个") % (
-        path,
-        len(manifest["entries"]),
-    )
-    if invalid_rows:
-        warning_text = i18n("以下行填写不完整或无效，已忽略：%s") % ", ".join(
-            str(index) for index in invalid_rows
-        )
-        if hasattr(gr, "Warning"):
-            gr.Warning(warning_text)
-        logger.warning(warning_text)
-        message = "%s\n%s" % (warning_text, message)
-        return rows, render_multispeaker_submit_status(message, True)
-    return rows, render_multispeaker_submit_status(message)
-
-
-TRAIN_TASK_LOCK = threading.Lock()
-TRAIN_TASK = None
-
-
-def button_update(value=None, variant=None, visible=None):
-    update = {"__type__": "update"}
-    if value is not None:
-        update["value"] = value
-    if variant is not None:
-        update["variant"] = variant
-    if visible is not None:
-        update["visible"] = visible
-    return update
-
-
-def render_pymss_progress(percent=0, label="等待开始", state="idle"):
-    percent = max(0.0, min(100.0, float(percent or 0)))
-    colors = {
-        "idle": "#64748b",
-        "running": "#2563eb",
-        "done": "#15803d",
-        "stopped": "#b45309",
-        "failed": "#b91c1c",
-    }
-    color = colors.get(state, colors["running"])
-    safe_label = html.escape(str(label or ""))
-    return (
-        '<div style="min-height:52px;padding:6px 0;">'
-        '<div style="display:flex;justify-content:space-between;gap:12px;'
-        'align-items:center;margin-bottom:7px;font-size:14px;line-height:20px;">'
-        '<span style="overflow-wrap:anywhere;">%s</span>'
-        '<strong style="flex:0 0 auto;color:%s;">%.1f%%</strong>'
-        "</div>"
-        '<div role="progressbar" aria-valuemin="0" aria-valuemax="100" '
-        'aria-valuenow="%.1f" style="height:10px;width:100%%;overflow:hidden;'
-        'border-radius:4px;background:#e2e8f0;">'
-        '<div style="height:100%%;width:%.3f%%;background:%s;"></div>'
-        "</div></div>"
-    ) % (safe_label, color, percent, percent, percent, color)
-
-
-def run_pymss_separation(
-    model_name,
-    inp_root,
-    save_root_vocal,
-    paths,
-    save_root_ins,
-    format0,
-):
-    progress_state = {
-        "percent": 0.0,
-        "label": "正在准备 PyMSS 分离任务",
-        "state": "running",
-    }
-    busy = False
-
-    def update_progress(event):
-        nonlocal busy
-        event_type = event.get("event")
-        file_count = max(1, int(event.get("file_count") or 1))
-        file_index = max(1, int(event.get("file_index") or 1))
-        message = str(event.get("message") or "")
-
-        if event_type == "progress":
-            done = max(0.0, float(event.get("done") or 0))
-            total = max(1.0, float(event.get("total") or 1))
-            file_fraction = min(1.0, done / total)
-            progress_state["percent"] = (
-                (file_index - 1 + file_fraction) / file_count * 100
-            )
-            progress_state["label"] = "文件 %s/%s · %s · %.0f/%.0f 秒" % (
-                file_index,
-                file_count,
-                message or "正在处理音频",
-                done,
-                total,
-            )
-            progress_state["state"] = "running"
-        elif event_type == "file_start":
-            progress_state["percent"] = (file_index - 1) / file_count * 100
-            progress_state["label"] = message
-            progress_state["state"] = "running"
-        elif event_type == "file":
-            progress_state["percent"] = file_index / file_count * 100
-            progress_state["label"] = (
-                message.splitlines()[0] if message else "文件处理结束"
-            )
-            progress_state["state"] = "running" if event.get("ok") else "failed"
-        elif event_type == "done":
-            successful = int(event.get("successful") or 0)
-            failed = int(event.get("failed") or 0)
-            progress_state["percent"] = 100.0
-            progress_state["label"] = "分离完成：成功 %s，失败 %s" % (
-                successful,
-                failed,
-            )
-            progress_state["state"] = "done" if failed == 0 else "failed"
-        elif event_type == "retry_fp32":
-            progress_state["percent"] = 0.0
-            progress_state["label"] = message
-            progress_state["state"] = "running"
-        elif event_type == "cancelled":
-            progress_state["label"] = message or "PyMSS 分离任务已停止"
-            progress_state["state"] = "stopped"
-        elif event_type in {"fatal", "busy"}:
-            progress_state["label"] = (
-                message.splitlines()[0] if message else "PyMSS 分离任务失败"
-            )
-            progress_state["state"] = "failed"
-            busy = event_type == "busy"
-        elif event_type in {"preparing", "precision_attempt", "status"}:
-            progress_state["label"] = message
-            progress_state["state"] = "running"
-
-    last_info = ""
-    try:
-        for info in _pymss_separate_core(
-            model_name,
-            inp_root,
-            save_root_vocal,
-            paths,
-            save_root_ins,
-            format0,
-            event_callback=update_progress,
-        ):
-            last_info = info
-            start_button = button_update()
-            stop_button = button_update()
-            if not busy:
-                start_button = button_update(visible=False)
-                stop_button = button_update(visible=True)
-            yield (
-                info,
-                render_pymss_progress(**progress_state),
-                start_button,
-                stop_button,
-            )
-    except Exception:
-        last_info = "失败\n%s" % traceback.format_exc()
-        progress_state.update(
-            {"label": "PyMSS 分离任务失败", "state": "failed"}
-        )
-        logger.exception("PyMSS WebUI task failed")
-
-    start_button = button_update()
-    stop_button = button_update()
-    if not busy:
-        start_button = button_update(visible=True)
-        stop_button = button_update(visible=False)
-    yield (last_info, render_pymss_progress(**progress_state), start_button, stop_button)
-
-
-def stop_pymss_webui():
-    return (
-        _stop_pymss_separation_core(),
-        render_pymss_progress(0, "PyMSS 分离任务已停止", "stopped"),
-        button_update(visible=True),
-        button_update(visible=False),
-    )
-
-
-def format_status(title, state, detail=""):
-    lines = ["【%s】" % i18n(title), "%s：%s" % (i18n("状态"), i18n(state))]
-    if detail:
-        lines.extend(["", detail.strip()])
-    return "\n".join(lines)
-
-
-def format_workflow_status(step, detail="", completed_steps=None, state="运行中"):
-    completed_steps = completed_steps or []
-    detail = str(detail).strip()
-    lines = []
-    if completed_steps:
-        lines.append("%s：" % i18n("已完成阶段"))
-        lines.extend(
-            "✓ %s：%s" % (i18n(completed_step), i18n("已成功"))
-            for completed_step in completed_steps
-        )
-    if step:
-        if lines:
-            lines.append("")
-        lines.append("%s：%s" % (i18n("当前阶段"), i18n(step)))
-    if detail:
-        lines.extend(["", detail])
-    return format_status(
-        "一键训练",
-        state,
-        "\n".join(lines),
-    )
-
-
-def read_log(path, max_lines=40):
-    try:
-        lines = [line.rstrip() for line in read_text(path, errors="ignore").splitlines()]
-        lines = [line for line in lines if line.strip()]
-        if len(lines) > max_lines:
-            tail_count = max(0, max_lines - 1)
-            omitted = len(lines) - tail_count
-            tail = lines[-tail_count:] if tail_count else []
-            lines = [i18n("……已省略前%s行，仅显示最新状态") % omitted]
-            lines.extend(tail)
-        return "\n".join(lines)
-    except FileNotFoundError:
-        return ""
-
-
-def artifact_names(directory, suffix):
-    if not os.path.isdir(directory):
-        return set()
-    return {
-        name.split(".")[0]
-        for name in os.listdir(directory)
-        if name.lower().endswith(suffix)
-    }
-
-
-def validate_preprocess_outputs(exp_dir):
-    exp_path = os.path.join(now_dir, "logs", exp_dir)
-    gt_names = artifact_names(os.path.join(exp_path, "0_gt_wavs"), ".wav")
-    wav16_names = artifact_names(os.path.join(exp_path, "1_16k_wavs"), ".wav")
-    if not gt_names:
-        raise RuntimeError(i18n("数据切分没有生成有效训练音频，请检查训练集和数据切分日志"))
-    if not wav16_names:
-        raise RuntimeError(i18n("数据切分没有生成16k音频，已停止后续特征提取和训练"))
-    if not gt_names & wav16_names:
-        raise RuntimeError(i18n("数据切分输出文件不匹配，已停止后续特征提取和训练"))
-
-
-def validate_feature_outputs(exp_dir, version, if_f0):
-    exp_path = os.path.join(now_dir, "logs", exp_dir)
-    wav16_names = artifact_names(os.path.join(exp_path, "1_16k_wavs"), ".wav")
-    feature_name = "3_feature256" if version == "v1" else "3_feature768"
-    feature_names = artifact_names(os.path.join(exp_path, feature_name), ".npy")
-    matched = wav16_names & feature_names
-    if not feature_names or not matched:
-        raise RuntimeError(i18n("HuBERT特征提取没有生成有效结果，已停止训练"))
-    if if_f0:
-        f0_names = artifact_names(os.path.join(exp_path, "2a_f0"), ".npy")
-        f0nsf_names = artifact_names(os.path.join(exp_path, "2b-f0nsf"), ".npy")
-        matched &= f0_names & f0nsf_names
-        if not f0_names or not f0nsf_names or not matched:
-            raise RuntimeError(i18n("F0提取没有生成有效结果，已停止训练"))
-    return matched
-
-
-def begin_train_task(name):
-    global TRAIN_TASK
-    with TRAIN_TASK_LOCK:
-        if TRAIN_TASK is None:
-            state = {
-                "name": name,
-                "processes": [],
-                "stop_requested": False,
-            }
-            TRAIN_TASK = state
-            return "start", state
-        return "busy", TRAIN_TASK
-
-
-def stop_train_task(name):
-    with TRAIN_TASK_LOCK:
-        if TRAIN_TASK is None:
-            return (
-                format_status(name, "未运行"),
-                button_update(visible=True),
-                button_update(visible=False),
-            )
-        if TRAIN_TASK["name"] != name:
-            return (
-                format_status(
-                    name,
-                    "无法停止",
-                    i18n("%s运行中，请先停止该任务") % i18n(TRAIN_TASK["name"]),
-                ),
-                button_update(),
-                button_update(),
-            )
-        state = TRAIN_TASK
-        state["stop_requested"] = True
-        processes = list(state["processes"])
-    for process in processes:
-        kill_process_tree(process, name, logger)
-    return (
-        format_status(name, "已停止"),
-        button_update(visible=True),
-        button_update(visible=False),
-    )
-
-
-def finish_train_task(state):
-    global TRAIN_TASK
-    with TRAIN_TASK_LOCK:
-        if TRAIN_TASK is state:
-            TRAIN_TASK = None
-
-
-def train_task_stopped(state):
-    with TRAIN_TASK_LOCK:
-        return state["stop_requested"]
-
-
-def start_train_process(state, cmd):
-    kwargs = {"shell": True, "cwd": now_dir}
-    if "train/train.py" in cmd.replace("\\", "/"):
-        training_env = os.environ.copy()
-        training_env["RVC_CUDA_GRAPH"] = "0"
-        kwargs["env"] = training_env
-    if platform.system() == "Windows":
-        kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
-    else:
-        kwargs["start_new_session"] = True
-    logger.info("%s: %s", i18n("执行命令"), cmd)
-    process = Popen(cmd, **kwargs)
-    with TRAIN_TASK_LOCK:
-        state["processes"].append(process)
-        stopped = state["stop_requested"]
-    if stopped:
-        kill_process_tree(process, state["name"], logger)
-    return process
-
-
-def wait_train_processes(
-    state,
-    processes,
-    log_path=None,
-    title="任务",
-    format_output=True,
-    watch_weights=False,
-):
-    last_snapshot = None
-    last_emit_time = 0
-    last_weight_names = tuple(weight_names()) if watch_weights else ()
-    while any(process.poll() is None for process in processes):
-        if train_task_stopped(state):
-            for process in processes:
-                kill_process_tree(process, state["name"], logger)
-            break
-        if log_path:
-            snapshot = read_log(log_path)
-            current_time = time.monotonic()
-            current_weight_names = tuple(weight_names()) if watch_weights else ()
-            weights_changed = watch_weights and current_weight_names != last_weight_names
-            if (
-                snapshot != last_snapshot
-                or weights_changed
-                or current_time - last_emit_time >= 5
-            ):
-                yield (
-                    format_status(title, "运行中", snapshot)
-                    if format_output
-                    else snapshot
-                )
-                last_snapshot = snapshot
-                last_emit_time = current_time
-                last_weight_names = current_weight_names
-        sleep(1)
-    with TRAIN_TASK_LOCK:
-        for process in processes:
-            if process in state["processes"]:
-                state["processes"].remove(process)
-    if log_path:
-        final_state = "已停止" if train_task_stopped(state) else "正在收尾"
-        snapshot = read_log(log_path)
-        yield (
-            format_status(title, final_state, snapshot)
-            if format_output
-            else snapshot
-        )
-    if not train_task_stopped(state):
-        failed = [process.returncode for process in processes if process.returncode != 0]
-        if failed:
-            raise RuntimeError(i18n("子进程执行失败，返回码：%s") % failed)
-
-
-def run_preprocess_dataset(
-    trainset_dir, exp_dir, sr, n_p, state, format_output=True, training_mode=None
-):
-    sr = sr_dict[sr]
-    os.makedirs("%s/logs/%s" % (now_dir, exp_dir), exist_ok=True)
-    if is_multispeaker_mode(training_mode):
-        prepare_multispeaker_manifest(trainset_dir, exp_dir)
-    log_path = "%s/logs/%s/preprocess.log" % (now_dir, exp_dir)
-    with open(log_path, "w", encoding="utf8"):
-        pass
-    manifest_arg = (
-        ' "%s/logs/%s/multispeaker_manifest.json"' % (now_dir, exp_dir)
-        if is_multispeaker_mode(training_mode)
-        else ""
-    )
-    cmd = '"%s" train/preprocess.py "%s" %s %s "%s/logs/%s" %s %.1f%s' % (
-        config.python_cmd,
-        trainset_dir,
-        sr,
-        n_p,
-        now_dir,
-        exp_dir,
-        config.noparallel,
-        config.preprocess_per,
-        manifest_arg,
-    )
-    extract_start_time = time.time()
-    requested_workers = max(int(n_p), 1)
-    actual_workers = 1 if config.noparallel else requested_workers
-    print(
-        i18n(
-            "数据提取开始：start_time=%.6f，请求并行数=%s，实际并行数上限=%s"
-        )
-        % (extract_start_time, requested_workers, actual_workers),
-        flush=True,
-    )
-    try:
-        process = start_train_process(state, cmd)
-        yield from wait_train_processes(
-            state, [process], log_path, "数据切分", format_output
-        )
-    finally:
-        extract_end_time = time.time()
-        print(
-            i18n("数据提取结束：end_time=%.6f，总耗时=%.3f秒")
-            % (extract_end_time, extract_end_time - extract_start_time),
-            flush=True,
-        )
-    if not train_task_stopped(state):
-        validate_preprocess_outputs(exp_dir)
-
-
-def preprocess_dataset(trainset_dir, exp_dir, sr, n_p, training_mode=None):
-    action, state = begin_train_task("数据切分")
-    if action == "busy":
-        yield (
-            format_status(
-                "数据切分",
-                "等待中",
-                i18n("%s运行中，请先停止该任务") % i18n(state["name"]),
-            ),
-            button_update(),
-            button_update(),
-        )
-        return
-    final_info = None
-    try:
-        yield (
-            format_status("数据切分", "正在启动"),
-            button_update(visible=False),
-            button_update(visible=True),
-        )
-        for info in run_preprocess_dataset(
-            trainset_dir, exp_dir, sr, n_p, state, training_mode=training_mode
-        ):
-            yield info, button_update(visible=False), button_update(visible=True)
-        if train_task_stopped(state):
-            final_info = format_status("数据切分", "已停止")
-    except Exception:
-        final_info = format_status("数据切分", "失败", traceback.format_exc())
-    finally:
-        finish_train_task(state)
-    if final_info is None:
-        final_info = format_status("数据切分", "已完成")
-    yield final_info, button_update(visible=True), button_update(visible=False)
-
-
-def stop_preprocess_dataset():
-    return stop_train_task("数据切分")
-
-
-# but2.click(extract_f0,[gpus6,np7,f0method8,if_f0_3,trainset_dir4],[info2])
-def run_extract_f0_feature(
-    gpus,
-    n_p,
-    f0method,
-    if_f0,
-    exp_dir,
-    version19,
-    gpus_rmvpe,
-    state,
-    format_output=True,
-):
-    if f0method not in ("pm", "rmvpe"):
-        raise ValueError(i18n("仅支持pm和rmvpe音高提取算法"))
-    log_path = "%s/logs/%s/extract_f0_feature.log" % (now_dir, exp_dir)
-    os.makedirs("%s/logs/%s" % (now_dir, exp_dir), exist_ok=True)
-    validate_preprocess_outputs(exp_dir)
-    with open(log_path, "w", encoding="utf8"):
-        pass
-
-    if if_f0:
-        processes = []
-        rmvpe_devices = [gpu for gpu in gpus_rmvpe.split("-") if gpu != ""]
-        if f0method == "pm" or (
-            f0method == "rmvpe" and not rmvpe_devices and not config.dml
-        ):
-            cmd = (
-                '"%s" train/dataset/extract_f0.py cpu "%s/logs/%s" %s %s'
-                % (config.python_cmd, now_dir, exp_dir, n_p, f0method)
-            )
-            processes.append(start_train_process(state, cmd))
-        elif rmvpe_devices:
-            count = len(rmvpe_devices)
-            for index, gpu in enumerate(rmvpe_devices):
-                cmd = (
-                    '"%s" train/dataset/extract_f0.py cuda %s %s %s "%s/logs/%s" %s'
-                    % (
-                        config.python_cmd,
-                        count,
-                        index,
-                        gpu,
-                        now_dir,
-                        exp_dir,
-                        config.is_half,
-                    )
-                )
-                processes.append(start_train_process(state, cmd))
-        else:
-            cmd = (
-                '"%s" train/dataset/extract_f0.py dml "%s/logs/%s"'
-                % (config.python_cmd, now_dir, exp_dir)
-            )
-            processes.append(start_train_process(state, cmd))
-        yield from wait_train_processes(
-            state, processes, log_path, "F0提取", format_output
-        )
-        if train_task_stopped(state):
-            return
-
-        with open(log_path, "w", encoding="utf8"):
-            pass
-
-    feature_gpus = [gpu for gpu in gpus.split("-") if gpu != ""]
-    processes = []
-    if feature_gpus:
-        count = len(feature_gpus)
-        for index, gpu in enumerate(feature_gpus):
-            cmd = (
-                '"%s" train/dataset/extract_hubert_feature.py %s %s %s %s "%s/logs/%s" %s %s'
-                % (
-                    config.python_cmd,
-                    config.device,
-                    count,
-                    index,
-                    gpu,
-                    now_dir,
-                    exp_dir,
-                    version19,
-                    config.is_half,
-                )
-            )
-            processes.append(start_train_process(state, cmd))
-    else:
-        cmd = (
-            '"%s" train/dataset/extract_hubert_feature.py %s 1 0 "%s/logs/%s" %s %s'
-            % (
-                config.python_cmd,
-                config.device,
-                now_dir,
-                exp_dir,
-                version19,
-                config.is_half,
-            )
-        )
-        processes.append(start_train_process(state, cmd))
-    yield from wait_train_processes(
-        state, processes, log_path, "HuBERT特征", format_output
-    )
-    if not train_task_stopped(state):
-        validate_feature_outputs(exp_dir, version19, if_f0)
-
-
-def extract_f0_feature(gpus, n_p, f0method, if_f0, exp_dir, version19, gpus_rmvpe):
-    action, state = begin_train_task("特征提取")
-    if action == "busy":
-        yield (
-            format_status(
-                "特征提取",
-                "等待中",
-                i18n("%s运行中，请先停止该任务") % i18n(state["name"]),
-            ),
-            button_update(),
-            button_update(),
-        )
-        return
-    final_info = None
-    try:
-        yield (
-            format_status("特征提取", "正在启动"),
-            button_update(visible=False),
-            button_update(visible=True),
-        )
-        for info in run_extract_f0_feature(
-            gpus, n_p, f0method, if_f0, exp_dir, version19, gpus_rmvpe, state
-        ):
-            yield info, button_update(visible=False), button_update(visible=True)
-        if train_task_stopped(state):
-            final_info = format_status("特征提取", "已停止")
-    except Exception:
-        final_info = format_status("特征提取", "失败", traceback.format_exc())
-    finally:
-        finish_train_task(state)
-    if final_info is None:
-        final_info = format_status("特征提取", "已完成")
-    yield final_info, button_update(visible=True), button_update(visible=False)
-
-
-def stop_extract_f0_feature():
-    return stop_train_task("特征提取")
 
 def get_pretrained_models(path_str, f0_str, sr2):
-    if_pretrained_generator_exist = os.access(
-        "assets/pretrained%s/%sG%s.pth" % (path_str, f0_str, sr2), os.F_OK
-    )
-    if_pretrained_discriminator_exist = os.access(
-        "assets/pretrained%s/%sD%s.pth" % (path_str, f0_str, sr2), os.F_OK
-    )
-    if not if_pretrained_generator_exist:
-        logger.warning(
-            i18n("生成器预训练模型不存在，将不使用：assets/pretrained%s/%sG%s.pth"),
-            path_str,
-            f0_str,
-            sr2,
-        )
-    if not if_pretrained_discriminator_exist:
-        logger.warning(
-            i18n("判别器预训练模型不存在，将不使用：assets/pretrained%s/%sD%s.pth"),
-            path_str,
-            f0_str,
-            sr2,
-        )
-    return (
-        (
-            "assets/pretrained%s/%sG%s.pth" % (path_str, f0_str, sr2)
-            if if_pretrained_generator_exist
-            else ""
-        ),
-        (
-            "assets/pretrained%s/%sD%s.pth" % (path_str, f0_str, sr2)
-            if if_pretrained_discriminator_exist
-            else ""
-        ),
-    )
+    """ค้นหาไฟล์ Pretrained G และ D สำหรับการฝึกสอนโมเดล RVC"""
+    path = os.path.join(now_dir, "assets", "pretrained_v2" if path_str == "_v2" else "pretrained")
+    g_path = os.path.join(path, f"{f0_str}G{sr2}.pth")
+    d_path = os.path.join(path, f"{f0_str}D{sr2}.pth")
+    g_exist = os.path.exists(g_path)
+    d_exist = os.path.exists(d_path)
+    if not g_exist:
+        PoliteLogger.train_event("WARNING", f"ไม่พบโมเดลพื้นฐาน Pretrained Generator: {g_path}", "Pretrained Generator not found", context="TrainPretrained", include_code=True)
+    if not d_exist:
+        PoliteLogger.train_event("WARNING", f"ไม่พบโมเดลพื้นฐาน Pretrained Discriminator: {d_path}", "Pretrained Discriminator not found", context="TrainPretrained", include_code=True)
+    return (g_path if g_exist else "", d_path if d_exist else "")
 
 
 def change_sr2(sr2, if_f0_3, version19):
-    path_str = "" if version19 == "v1" else "_v2"
+    path_str = "_v2" if version19 == "v2" else ""
     f0_str = "f0" if if_f0_3 else ""
     return get_pretrained_models(path_str, f0_str, sr2)
 
 
 def change_version19(sr2, if_f0_3, version19):
-    path_str = "" if version19 == "v1" else "_v2"
+    path_str = "_v2" if version19 == "v2" else ""
     if sr2 == "32k" and version19 == "v1":
         sr2 = "40k"
     to_return_sr2 = (
-        {"choices": ["40k", "48k"], "__type__": "update", "value": sr2}
+        gr.update(choices=["40k", "48k"], value=sr2)
         if version19 == "v1"
-        else {"choices": ["40k", "48k", "32k"], "__type__": "update", "value": sr2}
+        else gr.update(choices=["40k", "48k", "32k"], value=sr2)
     )
     f0_str = "f0" if if_f0_3 else ""
+    return (*get_pretrained_models(path_str, f0_str, sr2), to_return_sr2)
+
+
+def change_f0(if_f0_3, sr2, version19):
+    path_str = "_v2" if version19 == "v2" else ""
     return (
-        *get_pretrained_models(path_str, f0_str, sr2),
-        to_return_sr2,
+        gr.update(visible=bool(if_f0_3)),
+        gr.update(visible=bool(if_f0_3)),
+        *get_pretrained_models(path_str, "f0" if if_f0_3 else "", sr2),
     )
 
 
-def change_f0(if_f0_3, sr2, version19):  # f0method8,pretrained_G14,pretrained_D15
-    path_str = "" if version19 == "v1" else "_v2"
-    return (
-        {"visible": if_f0_3, "__type__": "update"},
-        {"visible": bool(if_f0_3) and F0GPUVisible, "__type__": "update"},
-        *get_pretrained_models(path_str, "f0" if if_f0_3 == True else "", sr2),
-    )
+def change_info_(ckpt_path):
+    """อ่านค่า Sample Rate, F0 และ Version จากไฟล์โมเดล .pth อย่างแม่นยำ"""
+    clean_ckpt = _sanitize_path(ckpt_path)
+    if not clean_ckpt or not os.path.exists(clean_ckpt):
+        return gr.update(), gr.update(), gr.update()
+    try:
+        info = torch.load(clean_ckpt, map_location="cpu", weights_only=False)
+        raw_sr = info.get("sr")
+        if raw_sr is None:
+            cfg = info.get("config", [])
+            raw_sr = cfg[-1] if isinstance(cfg, (list, tuple)) and len(cfg) > 0 else "40k"
+        sr = sr_rev_dict.get(str(raw_sr), "40k")
+        f0 = "1" if info.get("f0", 1) == 1 else "0"
+        version = info.get("version", "v1")
+        return sr, f0, version
+    except Exception:
+        return gr.update(), gr.update(), gr.update()
 
 
-# but3.click(click_train,[exp_dir1,sr2,if_f0_3,save_epoch10,total_epoch11,batch_size12,if_save_latest13,pretrained_G14,pretrained_D15,gpus16])
-def run_train_model(
-    exp_dir1,
-    sr2,
-    if_f0_3,
-    spk_id5,
-    save_epoch10,
-    total_epoch11,
-    batch_size12,
-    if_save_latest13,
-    pretrained_G14,
-    pretrained_D15,
-    gpus16,
-    if_cache_gpu17,
-    if_save_every_weights18,
-    version19,
-    state,
-    format_output=True,
-    training_mode=None,
-):
-    # 生成filelist
-    exp_dir = "%s/logs/%s" % (now_dir, exp_dir1)
-    os.makedirs(exp_dir, exist_ok=True)
-    gt_wavs_dir = "%s/0_gt_wavs" % (exp_dir)
-    feature_dir = (
-        "%s/3_feature256" % (exp_dir)
-        if version19 == "v1"
-        else "%s/3_feature768" % (exp_dir)
-    )
-    if if_f0_3:
-        f0_dir = "%s/2a_f0" % (exp_dir)
-        f0nsf_dir = "%s/2b-f0nsf" % (exp_dir)
-        names = (
-            set([name.split(".")[0] for name in os.listdir(gt_wavs_dir)])
-            & set([name.split(".")[0] for name in os.listdir(feature_dir)])
-            & set([name.split(".")[0] for name in os.listdir(f0_dir)])
-            & set([name.split(".")[0] for name in os.listdir(f0nsf_dir)])
-        )
-    else:
-        names = set([name.split(".")[0] for name in os.listdir(gt_wavs_dir)]) & set(
-            [name.split(".")[0] for name in os.listdir(feature_dir)]
-        )
-    multi = is_multispeaker_mode(training_mode)
-    manifest = load_experiment_manifest(exp_dir) if multi else None
-    manifest_by_key = (
-        {entry["output_key"]: entry for entry in manifest["entries"]}
-        if manifest
-        else {}
-    )
-    if multi:
-        names = {
-            name for name in names
-            if name.rsplit("_", 1)[0] in manifest_by_key
-        }
-    if not names:
-        raise RuntimeError(i18n("没有可用于训练的有效音频，请先完成数据切分和特征提取"))
-    opt = []
-    active_speaker_names = {}
-    for name in sorted(names):
-        entry = manifest_by_key.get(name.rsplit("_", 1)[0]) if multi else None
-        speaker_id = entry["speaker_id"] if entry else int(spk_id5)
-        if multi:
-            speaker_name = entry["speaker_name"]
-            active_speaker_names[speaker_id] = speaker_name
-        repeat = entry["repeat"] if entry else 1
-        if if_f0_3:
-            line = (
-                "%s/%s.wav|%s/%s.npy|%s/%s.wav.npy|%s/%s.wav.npy|%s"
-                % (
-                    gt_wavs_dir.replace("\\", "\\\\"),
-                    name,
-                    feature_dir.replace("\\", "\\\\"),
-                    name,
-                    f0_dir.replace("\\", "\\\\"),
-                    name,
-                    f0nsf_dir.replace("\\", "\\\\"),
-                    name,
-                    speaker_id,
-                )
+def if_done(done, p):
+    """รอโปรเซสย่อยจบการทำงานโดยไม่เปลืองรอบ CPU"""
+    p.wait()
+    subproc_mgr.unregister(p)
+    done[0] = True
+
+
+def if_done_multi(done, ps):
+    """รอโปรเซสย่อยทั้งหมดจบการทำงานอย่างประหยัดทรัพยากร"""
+    for p in ps:
+        p.wait()
+        subproc_mgr.unregister(p)
+    done[0] = True
+
+
+def clean_dataset_folder(dataset_dir):
+    """ตรวจสอบและนับจำนวนไฟล์ที่ไม่ใช่ไฟล์เสียงหรือไฟล์คำอธิบายโดยไม่ลบไฟล์ต้นฉบับของผู้ใช้"""
+    valid_exts = {".wav", ".flac", ".ogg", ".mp3", ".m4a", ".aac", ".aiff"}
+    skipped = 0
+    if dataset_dir and os.path.exists(dataset_dir):
+        for _, _, files in os.walk(dataset_dir):
+            for file in files:
+                ext = os.path.splitext(file)[1].lower()
+                if ext not in valid_exts and ext != ".txt":
+                    skipped += 1
+    return skipped
+
+
+def preprocess_dataset(trainset_dir, exp_dir, sr, n_p):
+    """เตรียมและคัดกรองชุดข้อมูลเสียงสำหรับฝึกสอนโมเดล RVC"""
+    clean_trainset = _sanitize_path(trainset_dir)
+    session_mgr.save_fields({
+        "trainset_dir4": clean_trainset,
+        "exp_dir1": exp_dir.strip() if exp_dir else "",
+        "sr2": sr,
+        "np7": n_p,
+    })
+    if not clean_trainset or not os.path.exists(clean_trainset):
+        yield f"❌ [ERR] ไม่พบโฟลเดอร์ชุดข้อมูลต้นฉบับ: {trainset_dir}"
+        return
+    if not exp_dir or not exp_dir.strip():
+        yield "❌ [ERR] กรุณาระบุชื่อการทดลอง (Experiment Name) ก่อนดำเนินการ"
+        return
+
+    sr_val = sr_dict.get(sr, 40000)
+    exp_path = os.path.join(now_dir, "logs", exp_dir.strip())
+    os.makedirs(exp_path, exist_ok=True)
+    log_path = os.path.join(exp_path, "preprocess.log")
+
+    skipped_count = clean_dataset_folder(clean_trainset)
+    with open(log_path, "w", encoding="utf-8") as f:
+        if skipped_count > 0:
+            f.write(
+                f"ℹ️ [INF] พบไฟล์ที่ไม่ใช่ไฟล์เสียง {skipped_count} ไฟล์ (ระบบจะข้ามโดยไม่ลบไฟล์ต้นฉบับ)\n"
             )
         else:
-            line = (
-                "%s/%s.wav|%s/%s.npy|%s"
-                % (
-                    gt_wavs_dir.replace("\\", "\\\\"),
-                    name,
-                    feature_dir.replace("\\", "\\\\"),
-                    name,
-                    speaker_id,
-                )
-            )
-        if multi:
-            line = "%s|%s" % (line, speaker_name)
-        opt.extend([line] * repeat)
-    fea_dim = 256 if version19 == "v1" else 768
-    mute_speaker_ids = (
-        sorted(active_speaker_names)
-        if multi
-        else [int(spk_id5)]
-    )
-    if if_f0_3:
-        for speaker_id in mute_speaker_ids:
-            for _ in range(2):
-                line = (
-                    "%s/logs/mute/0_gt_wavs/mute%s.wav|%s/logs/mute/3_feature%s/mute.npy|%s/logs/mute/2a_f0/mute.wav.npy|%s/logs/mute/2b-f0nsf/mute.wav.npy|%s|%s"
-                    % (now_dir, sr2, now_dir, fea_dim, now_dir, now_dir, speaker_id, active_speaker_names[speaker_id])
-                    if multi
-                    else "%s/logs/mute/0_gt_wavs/mute%s.wav|%s/logs/mute/3_feature%s/mute.npy|%s/logs/mute/2a_f0/mute.wav.npy|%s/logs/mute/2b-f0nsf/mute.wav.npy|%s"
-                    % (now_dir, sr2, now_dir, fea_dim, now_dir, now_dir, speaker_id)
-                )
-                opt.append(line)
-    else:
-        for speaker_id in mute_speaker_ids:
-            for _ in range(2):
-                line = (
-                    "%s/logs/mute/0_gt_wavs/mute%s.wav|%s/logs/mute/3_feature%s/mute.npy|%s|%s"
-                    % (now_dir, sr2, now_dir, fea_dim, speaker_id, active_speaker_names[speaker_id])
-                    if multi
-                    else "%s/logs/mute/0_gt_wavs/mute%s.wav|%s/logs/mute/3_feature%s/mute.npy|%s"
-                    % (now_dir, sr2, now_dir, fea_dim, speaker_id)
-                )
-                opt.append(line)
-    shuffle(opt)
-    with open("%s/filelist.txt" % exp_dir, "w", encoding="utf8") as f:
-        f.write("\n".join(opt))
-    logger.debug(i18n("训练文件列表写入完成"))
-    # 生成config#无需生成config
-    # cmd = python_cmd + " train_nsf_sim_cache_sid_load_pretrain.py -e mi-test -sr 40k -f0 1 -bs 4 -g 0 -te 10 -se 5 -pg pretrained/f0G40k.pth -pd pretrained/f0D40k.pth -l 1 -c 0"
-    logger.info(i18n("使用显卡：%s"), str(gpus16))
-    if pretrained_G14 == "":
-        logger.info(i18n("未使用生成器预训练模型"))
-    if pretrained_D15 == "":
-        logger.info(i18n("未使用判别器预训练模型"))
-    if version19 == "v1" or sr2 == "40k":
-        config_path = "v1/%s.json" % sr2
-    else:
-        config_path = "v2/%s.json" % sr2
-    config_save_path = os.path.join(exp_dir, "config.json")
-    if pathlib.Path(config_save_path).exists():
-        config_data = json.loads(read_text(config_save_path))
-    else:
-        config_data = copy.deepcopy(config.json_config[config_path])
-    if multi:
-        config_data["model"]["spk_embed_dim"] = 110
-        config_data["speaker_info"] = [
-            {"id": speaker_id, "name": active_speaker_names[speaker_id]}
-            for speaker_id in sorted(active_speaker_names)
+            f.write("✅ [INF] ชุดข้อมูลเสียงพร้อมสำหรับการประมวลผล RVC\n")
+
+    per = getattr(config, "preprocess_per", 3.7 if config.is_half else 3.0)
+    cmd = [
+        PYTHON_EXE,
+        "infer/modules/train/preprocess.py",
+        clean_trainset,
+        str(sr_val),
+        str(max(1, int(n_p or 1))),
+        exp_path,
+        str(config.noparallel),
+        f"{per:.1f}",
+    ]
+    PoliteLogger.train_event("TRAIN_START", f"เริ่มเตรียมข้อมูลและคลีนเสียงสตูดิโอ (Preprocess): โปรเจกต์ {exp_dir} | SR={sr} | Threads={n_p}", f"CMD: {cmd}", context="TrainPreprocess")
+    p = subproc_mgr.register(Popen(cmd, cwd=now_dir))
+    done = [False]
+    threading.Thread(target=if_done, args=(done, p), daemon=True).start()
+    while not done[0]:
+        yield _tail_log_file(log_path)
+        sleep(1)
+    final_log = _tail_log_file(log_path)
+    if p.returncode not in (0, None):
+        final_log += f"\n❌ [ERR] กระบวนการย่อยสิ้นสุดด้วยรหัสข้อผิดพลาด (Preprocess Exit Code: {p.returncode})"
+    yield final_log
+
+
+def extract_f0_feature(gpus, n_p, f0method, if_f0, exp_dir, version19, gpus_rmvpe):
+    """สกัดระดับเสียง (F0) และคุณลักษณะเสียง (HuBERT Features) สำหรับฝึกสอน RVC"""
+    session_mgr.save_fields({
+        "exp_dir1": exp_dir.strip() if exp_dir else "",
+        "f0method8": f0method,
+        "if_f0_3": if_f0,
+        "version19": version19,
+    })
+    if not exp_dir or not exp_dir.strip():
+        yield "❌ [ERR] กรุณาระบุชื่อการทดลอง (Experiment Name) ก่อนสกัดคุณลักษณะ"
+        return
+
+    gpu_list = [g.strip() for g in str(gpus or "").split("-") if g.strip()] or ["0"]
+    exp_path = os.path.join(now_dir, "logs", exp_dir.strip())
+    os.makedirs(exp_path, exist_ok=True)
+    log_path = os.path.join(exp_path, "extract_f0_feature.log")
+    with open(log_path, "w", encoding="utf-8") as f:
+        f.write("")
+
+    f0_procs = []
+    if if_f0:
+        if f0method != "rmvpe_gpu":
+            cmd = [
+                PYTHON_EXE,
+                "infer/modules/train/extract/extract_f0_print.py",
+                exp_path,
+                str(max(1, int(n_p or 1))),
+                str(f0method),
+            ]
+            PoliteLogger.train_event("TRAIN_STAGE", f"เริ่มสกัดระดับเสียง Pitch ({f0method}) สำหรับโปรเจกต์ {exp_dir}", f"CMD: {cmd}", context="TrainExtractF0")
+            p = subproc_mgr.register(Popen(cmd, cwd=now_dir))
+            f0_procs = [p]
+            done = [False]
+            threading.Thread(target=if_done, args=(done, p), daemon=True).start()
+        else:
+            rmvpe_gpus = [g.strip() for g in str(gpus_rmvpe or "").split("-") if g.strip()]
+            if rmvpe_gpus:
+                leng = len(rmvpe_gpus)
+                ps = []
+                for idx, n_g in enumerate(rmvpe_gpus):
+                    cmd = [
+                        PYTHON_EXE,
+                        "infer/modules/train/extract/extract_f0_rmvpe.py",
+                        str(leng),
+                        str(idx),
+                        str(n_g),
+                        exp_path,
+                        str(config.is_half),
+                    ]
+                    PoliteLogger.train_event("TRAIN_STAGE", f"เริ่มสกัดระดับเสียง RMVPE (GPU) สำหรับ {exp_dir}", f"CMD: {cmd}", context="TrainExtractF0")
+                    ps.append(subproc_mgr.register(Popen(cmd, cwd=now_dir)))
+                f0_procs = ps
+                done = [False]
+                threading.Thread(target=if_done_multi, args=(done, ps), daemon=True).start()
+            else:
+                cmd = [
+                    PYTHON_EXE,
+                    "infer/modules/train/extract/extract_f0_rmvpe_dml.py",
+                    exp_path,
+                ]
+                PoliteLogger.train_event("TRAIN_STAGE", f"เริ่มสกัดระดับเสียง RMVPE (DirectML) สำหรับ {exp_dir}", f"CMD: {cmd}", context="TrainExtractF0")
+                p = subproc_mgr.register(Popen(cmd, cwd=now_dir))
+                f0_procs = [p]
+                done = [False]
+                threading.Thread(target=if_done, args=(done, p), daemon=True).start()
+
+        while not done[0]:
+            yield _tail_log_file(log_path)
+            sleep(1)
+        f0_log = _tail_log_file(log_path)
+        bad_f0 = [proc.returncode for proc in f0_procs if proc.returncode not in (0, None)]
+        if bad_f0:
+            yield f0_log + f"\n❌ [ERR] กระบวนการสกัด F0 สิ้นสุดด้วยรหัสข้อผิดพลาด (Exit Code: {bad_f0})"
+            return
+        yield f0_log
+
+    leng = len(gpu_list)
+    ps = []
+    for idx, n_g in enumerate(gpu_list):
+        cmd = [
+            PYTHON_EXE,
+            "infer/modules/train/extract_feature_print.py",
+            str(config.device),
+            str(leng),
+            str(idx),
+            str(n_g),
+            exp_path,
+            str(version19),
         ]
-    else:
-        config_data.pop("speaker_info", None)
-    with open(config_save_path, "w", encoding="utf8") as f:
-        json.dump(
-            config_data,
-            f,
-            ensure_ascii=False,
-            indent=4,
-            sort_keys=True,
-        )
-        f.write("\n")
-    if gpus16:
-        cmd = (
-            '"%s" train/train.py -e "%s" -sr %s -f0 %s -bs %s -g %s -te %s -se %s %s %s -l %s -c %s -sw %s -v %s'
-            % (
-                config.python_cmd,
-                exp_dir1,
-                sr2,
-                1 if if_f0_3 else 0,
-                batch_size12,
-                gpus16,
-                total_epoch11,
-                save_epoch10,
-                "-pg %s" % pretrained_G14 if pretrained_G14 != "" else "",
-                "-pd %s" % pretrained_D15 if pretrained_D15 != "" else "",
-                1 if if_save_latest13 == i18n("是") else 0,
-                1 if if_cache_gpu17 == i18n("是") else 0,
-                1 if if_save_every_weights18 == i18n("是") else 0,
-                version19,
-            )
-        )
-    else:
-        cmd = (
-            '"%s" train/train.py -e "%s" -sr %s -f0 %s -bs %s -te %s -se %s %s %s -l %s -c %s -sw %s -v %s'
-            % (
-                config.python_cmd,
-                exp_dir1,
-                sr2,
-                1 if if_f0_3 else 0,
-                batch_size12,
-                total_epoch11,
-                save_epoch10,
-                "-pg %s" % pretrained_G14 if pretrained_G14 != "" else "",
-                "-pd %s" % pretrained_D15 if pretrained_D15 != "" else "",
-                1 if if_save_latest13 == i18n("是") else 0,
-                1 if if_cache_gpu17 == i18n("是") else 0,
-                1 if if_save_every_weights18 == i18n("是") else 0,
-                version19,
-            )
-        )
-    logger.info("%s: %s", i18n("执行命令"), cmd)
-    process = start_train_process(state, cmd)
-    yield from wait_train_processes(
-        state,
-        [process],
-        os.path.join(exp_dir, "train.log"),
-        "模型训练",
-        format_output,
-        True,
-    )
+        PoliteLogger.train_event("TRAIN_STAGE", f"เริ่มสกัดคุณลักษณะเสียง HuBERT ({version19}) สำหรับโปรเจกต์ {exp_dir}", f"CMD: {cmd}", context="TrainExtractFeature")
+        ps.append(subproc_mgr.register(Popen(cmd, cwd=now_dir)))
+
+    done = [False]
+    threading.Thread(target=if_done_multi, args=(done, ps), daemon=True).start()
+    while not done[0]:
+        yield _tail_log_file(log_path)
+        sleep(1)
+
+    feat_log = _tail_log_file(log_path)
+    bad_feat = [proc.returncode for proc in ps if proc.returncode not in (0, None)]
+    if bad_feat:
+        feat_log += f"\n❌ [ERR] กระบวนการสกัด Feature สิ้นสุดด้วยรหัสข้อผิดพลาด (Exit Code: {bad_feat})"
+    yield feat_log
 
 
 def click_train(
@@ -1371,146 +1107,222 @@ def click_train(
     if_cache_gpu17,
     if_save_every_weights18,
     version19,
-    training_mode=None,
 ):
-    known_models = tuple(weight_names())
-    action, state = begin_train_task("模型训练")
-    if action == "busy":
-        yield (
-            format_status(
-                "模型训练",
-                "等待中",
-                i18n("%s运行中，请先停止该任务") % i18n(state["name"]),
-            ),
-            button_update(),
-            button_update(),
-            button_update(),
-        )
+    """เริ่มการฝึกสอนโมเดล RVC และติดตามบันทึกการทำงาน"""
+    session_mgr.save_fields({
+        "exp_dir1": exp_dir1.strip() if exp_dir1 else "",
+        "sr2": sr2,
+        "if_f0_3": if_f0_3,
+        "save_epoch10": save_epoch10,
+        "total_epoch11": total_epoch11,
+        "batch_size12": batch_size12,
+        "version19": version19,
+    })
+    if not exp_dir1 or not exp_dir1.strip():
+        yield "❌ [ERR] กรุณาระบุชื่อการทดลอง (Experiment Name) ก่อนเริ่มฝึกสอน"
         return
-    final_info = None
+
+    exp_name = exp_dir1.strip()
     try:
-        yield (
-            format_status("模型训练", "正在启动"),
-            button_update(visible=False),
-            button_update(visible=True),
-            button_update(),
-        )
-        for info in run_train_model(
-            exp_dir1,
-            sr2,
-            if_f0_3,
-            spk_id5,
-            save_epoch10,
-            total_epoch11,
-            batch_size12,
-            if_save_latest13,
-            pretrained_G14,
-            pretrained_D15,
-            gpus16,
-            if_cache_gpu17,
-            if_save_every_weights18,
-            version19,
-            state,
-            training_mode=training_mode,
-        ):
-            known_models, model_update = refresh_weight_choices(known_models)
-            yield (
-                info,
-                button_update(visible=False),
-                button_update(visible=True),
-                model_update,
-            )
-        if train_task_stopped(state):
-            final_info = format_status("模型训练", "已停止")
-    except Exception:
-        final_info = format_status("模型训练", "失败", traceback.format_exc())
-    finally:
-        finish_train_task(state)
-    if final_info is None:
-        final_info = format_status("模型训练", "已完成")
-    model_update = change_choices()
-    yield (
-        final_info,
-        button_update(visible=True),
-        button_update(visible=False),
-        model_update,
-    )
-
-
-def stop_train_model():
-    return stop_train_task("模型训练")
-
-
-# but4.click(train_index, [exp_dir1], info3)
-def run_train_index(
-    exp_dir1, version19, state, format_output=True, training_mode=None
-):
-    exp_dir = os.path.join(now_dir, "logs", exp_dir1)
+        safe_spk_id = int(spk_id5) if spk_id5 is not None else 0
+    except (TypeError, ValueError):
+        safe_spk_id = 0
+    exp_dir = os.path.join(now_dir, "logs", exp_name)
     os.makedirs(exp_dir, exist_ok=True)
-    log_path = os.path.join(exp_dir, "train_index.log")
-    with open(log_path, "w", encoding="utf8"):
-        pass
-    index_mode = (
-        "multi"
-        if is_multispeaker_mode(training_mode)
-        else "single"
-        if training_mode
-        else "auto"
-    )
-    cmd = (
-        '"%s" train/train_index.py "%s" %s "%s" %s %s'
-        % (
-            config.python_cmd,
-            exp_dir1,
-            version19,
-            outside_index_root,
-            config.n_cpu,
-            index_mode,
-        )
-    )
-    process = start_train_process(state, cmd)
-    yield from wait_train_processes(
-        state, [process], log_path, "索引训练", format_output
-    )
+    gt_wavs_dir = os.path.join(exp_dir, "0_gt_wavs")
+    feature_dir = os.path.join(exp_dir, "3_feature256" if version19 == "v1" else "3_feature768")
 
-
-def train_index(exp_dir1, version19, training_mode=None):
-    action, state = begin_train_task("索引训练")
-    if action == "busy":
-        yield (
-            format_status(
-                "索引训练",
-                "等待中",
-                i18n("%s运行中，请先停止该任务") % i18n(state["name"]),
-            ),
-            button_update(),
-            button_update(),
-        )
+    if not os.path.exists(gt_wavs_dir) or not os.path.exists(feature_dir):
+        yield "❌ [ERR] ไม่พบข้อมูลที่เตรียมไว้หรือคุณลักษณะเสียง กรุณารันขั้นตอนที่ 1 และ 2 ก่อน"
         return
-    final_info = None
-    try:
-        yield (
-            format_status("索引训练", "正在启动"),
-            button_update(visible=False),
-            button_update(visible=True),
+
+    if if_f0_3:
+        f0_dir = os.path.join(exp_dir, "2a_f0")
+        f0nsf_dir = os.path.join(exp_dir, "2b-f0nsf")
+        if not os.path.exists(f0_dir) or not os.path.exists(f0nsf_dir):
+            yield "❌ [ERR] ไม่พบไฟล์ระดับเสียง (F0) กรุณารันขั้นตอนสกัดคุณลักษณะเสียงก่อน"
+            return
+        common_names = (
+            set(os.path.splitext(n)[0] for n in os.listdir(gt_wavs_dir))
+            & set(os.path.splitext(n)[0] for n in os.listdir(feature_dir))
+            & set(os.path.splitext(n)[0] for n in os.listdir(f0_dir))
+            & set(os.path.splitext(n)[0] for n in os.listdir(f0nsf_dir))
         )
-        for info in run_train_index(exp_dir1, version19, state, True, training_mode):
-            yield info, button_update(visible=False), button_update(visible=True)
-        if train_task_stopped(state):
-            final_info = format_status("索引训练", "已停止")
-    except Exception:
-        final_info = format_status("索引训练", "失败", traceback.format_exc())
-    finally:
-        finish_train_task(state)
-    if final_info is None:
-        final_info = format_status("索引训练", "已完成")
-    yield final_info, button_update(visible=True), button_update(visible=False)
+    else:
+        common_names = set(os.path.splitext(n)[0] for n in os.listdir(gt_wavs_dir)) & set(
+            os.path.splitext(n)[0] for n in os.listdir(feature_dir)
+        )
+
+    opt = []
+    gt_posix = gt_wavs_dir.replace("\\", "/")
+    fea_posix = feature_dir.replace("\\", "/")
+    if if_f0_3:
+        f0_posix = f0_dir.replace("\\", "/")
+        f0nsf_posix = f0nsf_dir.replace("\\", "/")
+        for name in sorted(common_names):
+            opt.append(
+                f"{gt_posix}/{name}.wav|{fea_posix}/{name}.npy|{f0_posix}/{name}.wav.npy|{f0nsf_posix}/{name}.wav.npy|{safe_spk_id}"
+            )
+    else:
+        for name in sorted(common_names):
+            opt.append(f"{gt_posix}/{name}.wav|{fea_posix}/{name}.npy|{safe_spk_id}")
+
+    fea_dim = 256 if version19 == "v1" else 768
+    mute_base = now_dir.replace("\\", "/")
+    if if_f0_3:
+        for _ in range(2):
+            opt.append(
+                f"{mute_base}/logs/mute/0_gt_wavs/mute{sr2}.wav|{mute_base}/logs/mute/3_feature{fea_dim}/mute.npy|{mute_base}/logs/mute/2a_f0/mute.wav.npy|{mute_base}/logs/mute/2b-f0nsf/mute.wav.npy|{safe_spk_id}"
+            )
+    else:
+        for _ in range(2):
+            opt.append(
+                f"{mute_base}/logs/mute/0_gt_wavs/mute{sr2}.wav|{mute_base}/logs/mute/3_feature{fea_dim}/mute.npy|{safe_spk_id}"
+            )
+
+    shuffle(opt)
+    filelist_path = os.path.join(exp_dir, "filelist.txt")
+    with open(filelist_path, "w", encoding="utf-8") as f:
+        f.write("\n".join(opt))
+
+    config_path = f"v1/{sr2}.json" if version19 == "v1" or sr2 == "40k" else f"v2/{sr2}.json"
+    if config_path not in config.json_config:
+        config_path = "v2/40k.json" if "v2/40k.json" in config.json_config else next(iter(config.json_config))
+    config_save_path = os.path.join(exp_dir, "config.json")
+    if not pathlib.Path(config_save_path).exists():
+        with open(config_save_path, "w", encoding="utf-8") as f:
+            json.dump(config.json_config[config_path], f, ensure_ascii=False, indent=4, sort_keys=True)
+            f.write("\n")
+
+    cmd = [
+        PYTHON_EXE,
+        "infer/modules/train/train.py",
+        "-e", exp_name,
+        "-sr", str(sr2),
+        "-f0", "1" if if_f0_3 else "0",
+        "-bs", str(max(1, int(batch_size12 or 1))),
+        "-te", str(max(2, int(total_epoch11 or 2))),
+        "-se", str(max(1, int(save_epoch10 or 1))),
+        "-l", "1" if if_save_latest13 == "Yes" else "0",
+        "-c", "1" if if_cache_gpu17 == "Yes" else "0",
+        "-sw", "1" if if_save_every_weights18 == "Yes" else "0",
+        "-v", str(version19),
+    ]
+    if gpus16:
+        cmd.extend(["-g", str(gpus16)])
+    if pretrained_G14:
+        cmd.extend(["-pg", _sanitize_path(pretrained_G14)])
+    if pretrained_D15:
+        cmd.extend(["-pd", _sanitize_path(pretrained_D15)])
+
+    PoliteLogger.train_event("TRAIN_START", f"เริ่มฝึกสอนโมเดล RVC เต็มระบบ: {exp_dir1} | SR={sr2} | {version19} | Epochs={total_epoch11} | Batch={batch_size12}", f"CMD: {cmd}", context="TrainModel")
+
+    log_file = os.path.join(exp_dir, "train.log")
+    with open(log_file, "w", encoding="utf-8") as f:
+        f.write("")
+
+    p = subproc_mgr.register(Popen(cmd, cwd=now_dir))
+    done = [False]
+    threading.Thread(target=if_done, args=(done, p), daemon=True).start()
+
+    while not done[0]:
+        yield _tail_log_file(log_file, max_lines=150)
+        sleep(1)
+
+    final_log = _tail_log_file(log_file, max_lines=150)
+    if p.returncode not in (0, None):
+        err_tail = f"\n\n❌ [ERR] การฝึกสอนโมเดล RVC ล้มเหลว (Train Exit Code: {p.returncode})"
+        yield (final_log + err_tail) if final_log else err_tail.strip()
+    elif final_log:
+        yield final_log + "\n\n🟢 [INF] การฝึกสอนโมเดล RVC เสร็จสมบูรณ์ (RVC Training Finished)"
+    else:
+        yield "🟢 [INF] การฝึกสอนโมเดล RVC เสร็จสมบูรณ์ (RVC Training Finished)"
 
 
-def stop_train_index():
-    return stop_train_task("索引训练")
+def train_index(exp_dir1, version19):
+    """สร้างไฟล์ดัชนีคุณลักษณะ (.index) สำหรับโมเดล RVC"""
+    if not exp_dir1 or not exp_dir1.strip():
+        yield "❌ [ERR] กรุณาระบุชื่อการทดลอง (Experiment Name) ก่อนสร้างดัชนี"
+        return
+    exp_name = exp_dir1.strip()
+    exp_dir = os.path.join(now_dir, "logs", exp_name)
+    os.makedirs(exp_dir, exist_ok=True)
+    feature_dir = os.path.join(exp_dir, "3_feature256" if version19 == "v1" else "3_feature768")
+    if not os.path.exists(feature_dir):
+        yield "❌ [ERR] กรุณาสกัดคุณลักษณะเสียงก่อนสร้างดัชนี (Please extract features first!)"
+        return
+    listdir_res = sorted(f for f in os.listdir(feature_dir) if f.lower().endswith(".npy"))
+    if not listdir_res:
+        yield "❌ [ERR] ไม่พบไฟล์คุณลักษณะเสียงในโฟลเดอร์ กรุณาสกัดคุณลักษณะเสียงก่อน!"
+        return
 
-# but5.click(train1key, [exp_dir1, sr2, if_f0_3, trainset_dir4, spk_id5, gpus6, np7, f0method8, save_epoch10, total_epoch11, batch_size12, if_save_latest13, pretrained_G14, pretrained_D15, gpus16, if_cache_gpu17], info3)
+    infos, npys = [], []
+    for name in listdir_res:
+        npys.append(np.load(os.path.join(feature_dir, name)))
+    big_npy = np.concatenate(npys, 0)
+    del npys
+    big_npy_idx = np.arange(big_npy.shape[0])
+    np.random.shuffle(big_npy_idx)
+    big_npy = big_npy[big_npy_idx]
+
+    if big_npy.shape[0] > 2e5:
+        infos.append(f"⏳ [INF] กำลังลดขนาดข้อมูลด้วย KMeans ({big_npy.shape[0]} rows -> 10k centers)...")
+        yield "\n".join(infos)
+        try:
+            big_npy = (
+                MiniBatchKMeans(
+                    n_clusters=10000,
+                    verbose=False,
+                    batch_size=256 * max(1, config.n_cpu),
+                    compute_labels=False,
+                    init="random",
+                )
+                .fit(big_npy)
+                .cluster_centers_
+            )
+        except Exception:
+            info = traceback.format_exc()
+            PoliteLogger.train_event("ERROR", info, context="TrainIndex", include_code=True)
+            infos.append(info)
+            yield "\n".join(infos)
+            return
+
+    big_npy = np.ascontiguousarray(big_npy, dtype=np.float32)
+    np.save(os.path.join(exp_dir, "total_fea.npy"), big_npy)
+    n_ivf = min(int(16 * np.sqrt(big_npy.shape[0])), max(1, big_npy.shape[0] // 39))
+    n_ivf = max(1, min(n_ivf, big_npy.shape[0]))
+    infos.append(f"📊 [INF] Feature shape: {big_npy.shape}, n_ivf: {n_ivf}")
+    yield "\n".join(infos)
+
+    dim = 256 if version19 == "v1" else 768
+    index = faiss.index_factory(dim, f"IVF{n_ivf},Flat")
+    infos.append("📈 [INF] กำลังฝึกสอนดัชนี FAISS (Training index)...")
+    yield "\n".join(infos)
+
+    index_ivf = faiss.extract_index_ivf(index)
+    index_ivf.nprobe = 1
+    index.train(big_npy)
+    faiss.write_index(
+        index,
+        os.path.join(exp_dir, f"trained_IVF{n_ivf}_Flat_nprobe_{index_ivf.nprobe}_{exp_name}_{version19}.index"),
+    )
+
+    infos.append("💾 [INF] กำลังเพิ่มข้อมูลลงดัชนี (Adding data to index)...")
+    yield "\n".join(infos)
+    batch_size_add = 8192
+    for i in range(0, big_npy.shape[0], batch_size_add):
+        index.add(big_npy[i : i + batch_size_add])
+
+    added_path = os.path.join(
+        exp_dir, f"added_IVF{n_ivf}_Flat_nprobe_{index_ivf.nprobe}_{exp_name}_{version19}.index"
+    )
+    faiss.write_index(index, added_path)
+    del big_npy
+    gc.collect()
+    infos.append(f"✅ [INF] สร้างดัชนีเสร็จสมบูรณ์: {added_path}")
+    yield "\n".join(infos)
+
+
 def train1key(
     exp_dir1,
     sr2,
@@ -1530,543 +1342,551 @@ def train1key(
     if_save_every_weights18,
     version19,
     gpus_rmvpe,
-    training_mode=None,
 ):
-    known_models = tuple(weight_names())
-    action, state = begin_train_task("一键训练")
-    if action == "busy":
-        yield (
-            format_status(
-                "一键训练",
-                "等待中",
-                i18n("%s运行中，请先停止该任务") % i18n(state["name"]),
-            ),
-            button_update(),
-            button_update(),
-            button_update(),
-        )
+    """รันกระบวนการฝึกสอนโมเดล RVC แบบครบวงจรตั้งแต่ต้นจนจบโดยไม่ทำ Log ซ้ำซ้อน"""
+    stage_history = []
+    _last_cmd_stage = [""]
+
+    def render_state(current_stage: str, live_detail: str = "") -> str:
+        if current_stage != _last_cmd_stage[0]:
+            _last_cmd_stage[0] = current_stage
+            PoliteLogger.train_event("TRAIN_STAGE", f"[One-Click] {current_stage}", live_detail[:180] if live_detail else "", context="TrainOneClick")
+        header = "\n".join(stage_history + [current_stage])
+        if live_detail:
+            return f"{header}\n\n--- 📊 สถานะปัจจุบัน (Live Log) ---\n{live_detail}"
+        return header
+
+    stage_1 = "🚀 [INF] ขั้นตอนที่ 1/4: กำลังประมวลผลและคัดกรองชุดข้อมูลเสียง..."
+    yield render_state(stage_1)
+    last_prep_log = ""
+    for log in preprocess_dataset(trainset_dir4, exp_dir1, sr2, np7):
+        last_prep_log = log
+        yield render_state(stage_1, log)
+    if "❌ [ERR]" in str(last_prep_log):
+        stage_history.append("❌ [HALT] ขั้นตอนที่ 1/4 ล้มเหลว — หยุดกระบวนการฝึกสอน")
+        yield "\n".join(stage_history) + f"\n\n{last_prep_log}"
+        return
+    stage_history.append("✅ [INF] ขั้นตอนที่ 1/4: ประมวลผลชุดข้อมูลเสร็จสมบูรณ์")
+
+    stage_2 = "🎶 [INF] ขั้นตอนที่ 2/4: กำลังสกัดระดับเสียงและคุณลักษณะเสียง..."
+    yield render_state(stage_2)
+    last_feat_log = ""
+    for log in extract_f0_feature(gpus16, np7, f0method8, if_f0_3, exp_dir1, version19, gpus_rmvpe):
+        last_feat_log = log
+        yield render_state(stage_2, log)
+    if "❌ [ERR]" in str(last_feat_log):
+        stage_history.append("❌ [HALT] ขั้นตอนที่ 2/4 ล้มเหลว — หยุดกระบวนการฝึกสอน")
+        yield "\n".join(stage_history) + f"\n\n{last_feat_log}"
+        return
+    stage_history.append("✅ [INF] ขั้นตอนที่ 2/4: สกัดระดับเสียงและคุณลักษณะเสร็จสมบูรณ์")
+
+    stage_3 = "🧠 [INF] ขั้นตอนที่ 3/4: กำลังฝึกสอนโมเดล RVC..."
+    yield render_state(stage_3)
+    last_train_log = ""
+    for log in click_train(
+        exp_dir1,
+        sr2,
+        if_f0_3,
+        spk_id5,
+        save_epoch10,
+        total_epoch11,
+        batch_size12,
+        if_save_latest13,
+        pretrained_G14,
+        pretrained_D15,
+        gpus16,
+        if_cache_gpu17,
+        if_save_every_weights18,
+        version19,
+    ):
+        last_train_log = log
+        yield render_state(stage_3, log)
+
+    # Anti-Phantom Indexing Gate: หากการฝึกสอนล้มเหลว ให้หยุดทันทีไม่สร้างดัชนีหลอก
+    if "❌ [ERR]" in str(last_train_log):
+        stage_history.append("❌ [HALT] ขั้นตอนที่ 3/4 ล้มเหลว — ระงับการสร้างดัชนีอัตโนมัติ")
+        yield "\n".join(stage_history) + f"\n\n{last_train_log}"
         return
 
-    completed_steps = []
-    step = ""
-    final_info = None
-    running = True
-    start_button = button_update(visible=False)
-    stop_button = button_update(visible=True)
-    try:
-        yield (
-            format_status("一键训练", "正在启动"),
-            start_button,
-            stop_button,
-            button_update(),
-        )
+    stage_history.append("✅ [INF] ขั้นตอนที่ 3/4: ฝึกสอนโมเดล RVC เสร็จสมบูรณ์")
 
-        step = "数据切分"
-        yield (
-            format_workflow_status(step, completed_steps=completed_steps),
-            start_button,
-            stop_button,
-            button_update(),
-        )
-        for info in run_preprocess_dataset(
-            trainset_dir4,
-            exp_dir1,
-            sr2,
-            np7,
-            state,
-            False,
-            training_mode,
+    stage_4 = "📈 [INF] ขั้นตอนที่ 4/4: กำลังสร้างไฟล์ดัชนีคุณลักษณะ (.index)..."
+    yield render_state(stage_4)
+    for log in train_index(exp_dir1, version19):
+        yield render_state(stage_4, log)
+    stage_history.append("🎉 [INF] เสร็จสิ้นกระบวนการฝึกสอน RVC ทั้งหมดเรียบร้อยแล้ว!")
+
+    yield "\n".join(stage_history)
+
+
+# 4. Hardware Detection & Theme / ตรวจสอบฮาร์ดแวร์และตั้งค่าธีมหน้าเว็บ
+F0GPUVisible = config.dml is False
+
+ngpu = torch.cuda.device_count() if torch.cuda.is_available() else 0
+gpu_infos = []
+mem = []
+if_gpu_ok = False
+
+if torch.cuda.is_available() and ngpu > 0:
+    for i in range(ngpu):
+        dev_name = torch.cuda.get_device_name(i)
+        if any(
+            x in dev_name.upper()
+            for x in [
+                "10", "16", "20", "30", "40", "50", "A2", "A3", "A4", "P4", "A50",
+                "500", "A60", "70", "80", "90", "M40", "T4", "TITAN", "L4", "L40",
+            ]
         ):
-            yield (
-                format_workflow_status(step, info, completed_steps),
-                start_button,
-                stop_button,
-                button_update(),
+            if_gpu_ok = True
+            gpu_infos.append(f"{i}\t{dev_name}")
+            mem.append(
+                int(torch.cuda.get_device_properties(i).total_memory / 1024 / 1024 / 1024 + 0.4)
             )
-        running = not train_task_stopped(state)
-        if running:
-            completed_steps.append(step)
 
-        if running:
-            step = "F0与HuBERT特征提取"
-            yield (
-                format_workflow_status(step, completed_steps=completed_steps),
-                start_button,
-                stop_button,
-                button_update(),
-            )
-            for info in run_extract_f0_feature(
-                gpus16,
-                np7,
-                f0method8,
-                if_f0_3,
-                exp_dir1,
-                version19,
-                gpus_rmvpe,
-                state,
-                False,
-            ):
-                yield (
-                    format_workflow_status(step, info, completed_steps),
-                    start_button,
-                    stop_button,
-                    button_update(),
-                )
-            running = not train_task_stopped(state)
-            if running:
-                completed_steps.append(step)
-
-        if running:
-            step = "模型训练"
-            yield (
-                format_workflow_status(step, completed_steps=completed_steps),
-                start_button,
-                stop_button,
-                button_update(),
-            )
-            for info in run_train_model(
-                exp_dir1,
-                sr2,
-                if_f0_3,
-                spk_id5,
-                save_epoch10,
-                total_epoch11,
-                batch_size12,
-                if_save_latest13,
-                pretrained_G14,
-                pretrained_D15,
-                gpus16,
-                if_cache_gpu17,
-                if_save_every_weights18,
-                version19,
-                state,
-                False,
-                training_mode,
-            ):
-                known_models, model_update = refresh_weight_choices(known_models)
-                yield (
-                    format_workflow_status(step, info, completed_steps),
-                    start_button,
-                    stop_button,
-                    model_update,
-                )
-            if not train_task_stopped(state):
-                yield (
-                    format_workflow_status(step, completed_steps=completed_steps),
-                    start_button,
-                    stop_button,
-                    change_choices(),
-                )
-            running = not train_task_stopped(state)
-            if running:
-                completed_steps.append(step)
-
-        if running:
-            step = "索引训练"
-            yield (
-                format_workflow_status(step, completed_steps=completed_steps),
-                start_button,
-                stop_button,
-                button_update(),
-            )
-            for info in run_train_index(
-                exp_dir1, version19, state, False, training_mode
-            ):
-                yield (
-                    format_workflow_status(step, info, completed_steps),
-                    start_button,
-                    stop_button,
-                    button_update(),
-                )
-            running = not train_task_stopped(state)
-            if running:
-                completed_steps.append(step)
-
-        if not running:
-            final_info = format_workflow_status(
-                step, completed_steps=completed_steps, state="已停止"
-            )
-        else:
-            final_info = format_workflow_status(
-                "", completed_steps=completed_steps, state="已完成"
-            )
-    except Exception:
-        final_info = format_workflow_status(
-            step,
-            traceback.format_exc(),
-            completed_steps,
-            "失败",
-        )
-    finally:
-        finish_train_task(state)
-    model_update = change_choices()
-    yield (
-        final_info,
-        button_update(visible=True),
-        button_update(visible=False),
-        model_update,
-    )
-
-
-def stop_train1key():
-    return stop_train_task("一键训练")
-
-#                    ckpt_path2.change(change_info_,[ckpt_path2],[sr__,if_f0__])
-def change_info_(ckpt_path):
-    if not os.path.exists(ckpt_path.replace(os.path.basename(ckpt_path), "train.log")):
-        return {"__type__": "update"}, {"__type__": "update"}, {"__type__": "update"}
-    try:
-        info = eval(
-            read_text(
-                ckpt_path.replace(os.path.basename(ckpt_path), "train.log")
-            )
-            .strip("\n")
-            .split("\n")[0]
-            .split("\t")[-1]
-        )
-        sr, f0 = info["sample_rate"], info["if_f0"]
-        version = "v2" if ("version" in info and info["version"] == "v2") else "v1"
-        return sr, str(f0), version
-    except Exception:
-        traceback.print_exc()
-        return {"__type__": "update"}, {"__type__": "update"}, {"__type__": "update"}
-
-
-F0GPUVisible = IS_GPU
-
-TRAINING_INFO_CSS = """
-#training-info-step2b textarea,
-#training-info-step3 textarea {
-    height: 12rem !important;
-    min-height: 12rem !important;
-    max-height: 12rem !important;
-    overflow-y: auto !important;
-    resize: none !important;
-}
-#training-info-step2a textarea {
-    height: 8rem !important;
-    min-height: 8rem !important;
-    max-height: 8rem !important;
-    overflow-y: auto !important;
-    resize: none !important;
-}
-.multispeaker-help {
-    position: relative;
-    display: inline-block;
-    margin: 8px 0 0 6px;
-    color: #2563eb;
-    cursor: help;
-    font-weight: 700;
-    z-index: 10001;
-}
-.multispeaker-help > .multispeaker-help-popup {
-    position: absolute;
-    left: 18px;
-    top: -8px;
-    width: min(480px, calc(100vw - 80px));
-    padding: 14px 16px;
-    border: 1px solid #93c5fd;
-    border-radius: 6px;
-    background: #eff6ff;
-    color: #1e3a8a;
-    box-shadow: 0 10px 28px rgba(15, 23, 42, .18);
-    line-height: 1.55;
-    font-size: 13px;
-    font-weight: 400;
-    z-index: 10002;
-    opacity: 0;
-    pointer-events: none;
-    transform: translateY(-4px);
-    transition: opacity .16s ease, transform .16s ease;
-}
-.multispeaker-help-warning {
-    margin-bottom: 8px;
-    color: #b91c1c;
-    font-weight: 700;
-}
-.multispeaker-help:hover > .multispeaker-help-popup,
-.multispeaker-help:focus-within > .multispeaker-help-popup {
-    opacity: 1;
-    transform: translateY(0);
-}
-#training-mode-column {
-    flex: 0 0 270px !important;
-    min-width: 270px !important;
-    max-width: 270px !important;
-}
-#training-mode-selector .wrap {
-    flex-wrap: nowrap !important;
-}
-#multispeaker-help-column {
-    position: relative !important;
-    z-index: 10000 !important;
-    flex: 0 0 44px !important;
-    min-width: 44px !important;
-    max-width: 44px !important;
-    overflow: visible !important;
-}
-#multispeaker-help-column > div {
-    overflow: visible !important;
-}
-.multispeaker-submit-status {
-    padding: 10px 12px;
-    border: 1px solid;
-    border-radius: 6px;
-    white-space: pre-wrap;
-    line-height: 1.45;
-}
-"""
+if if_gpu_ok and len(gpu_infos) > 0:
+    gpu_info = "\n".join(gpu_infos)
+    default_batch_size = max(1, min(mem) // 2)
+    gpus = "-".join([item.split("\t")[0] for item in gpu_infos])
+else:
+    gpu_info = f"0\t{getattr(config, 'gpu_name', 'CPU')}"
+    default_batch_size = 2
+    gpus = "0"
 
 
 def change_f0_method(f0method8):
-    if f0method8 == "rmvpe":
-        visible = F0GPUVisible
-    else:
-        visible = False
-    return {"visible": visible, "__type__": "update"}
+    return gr.update(visible=(F0GPUVisible if f0method8 == "rmvpe_gpu" else False))
 
 
-with gr.Blocks(title="RVC WebUI", css=TRAINING_INFO_CSS) as app:
-    gr.Markdown("## RVC WebUI")
+def _is_port_free(port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.3)
+        if s.connect_ex(("127.0.0.1", port)) == 0:
+            return False
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind(("127.0.0.1", port))
+            return True
+    except OSError:
+        return False
+
+
+def _find_available_port(preferred_port: int) -> int:
+    """ตรวจสอบพอร์ตที่ต้องการ หากถูกใช้งานอยู่ให้เลือกพอร์ตว่างถัดไปอัตโนมัติ"""
+    if _is_port_free(preferred_port):
+        return preferred_port
+    for candidate in range(preferred_port + 1, preferred_port + 50):
+        if _is_port_free(candidate):
+            logger.warning(f"[WRN] Port {preferred_port} is in use, switching to {candidate}")
+            return candidate
+    return preferred_port
+
+
+# ธีม DELTA SYNTH Dark Mode แบบ Offline 100% (โหลดทันที ไม่ง้ออินเทอร์เน็ต)
+custom_theme_css = """
+.delta-console-box textarea {
+    background-color: #0B0B0B !important;
+    color: #E8F5E9 !important;
+    font-family: 'Consolas', 'Leelawadee UI', monospace !important;
+    border: 1px solid #3A3A3A !important;
+    line-height: 1.45 !important;
+}
+
+body, .gradio-container {
+    font-family: 'Leelawadee UI', 'Leelawadee', Tahoma, sans-serif !important;
+    background: radial-gradient(circle at top right, #2a1010 0%, #1A1A1A 45%, #111114 100%) !important;
+    color: #F0F0F0 !important;
+}
+.gr-box, div.gradio-container > div {
+    background-color: rgba(26, 26, 26, 0.92) !important;
+    border: 1px solid rgba(255, 255, 255, 0.12) !important;
+    color: #F0F0F0 !important;
+}
+button.primary, .gr-button-primary {
+    background: linear-gradient(90deg, #991100 0%, #CC2200 100%) !important;
+    border: none !important;
+    color: #F0F0F0 !important;
+    box-shadow: 0 3px 12px rgba(204, 34, 0, 0.35) !important;
+    transition: all 0.2s ease !important;
+}
+button.primary:hover, .gr-button-primary:hover {
+    background: linear-gradient(90deg, #CC2200 0%, #FF4422 100%) !important;
+    box-shadow: 0 5px 16px rgba(255, 68, 34, 0.55) !important;
+    transform: translateY(-1px);
+}
+/* WCAG AA/AAA Accessibility: Tap Targets (>=48px), High-Contrast Focus & Reduced Motion */
+button, .gr-button, .tab-nav button {
+    min-height: 48px !important;
+    min-width: 48px !important;
+}
+button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, a:focus-visible, [tabindex]:focus-visible {
+    outline: 3px solid #FF8866 !important;
+    outline-offset: 2px !important;
+}
+::placeholder {
+    color: #B8B8C8 !important;
+    opacity: 1 !important;
+}
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        transition: none !important;
+        animation: none !important;
+        transform: none !important;
+    }
+}
+"""
+
+# 5. RVC WebUI Layout / โครงสร้างหน้าเว็บ Gradio เฉพาะระบบ RVC
+with gr.Blocks(title="DELTA RVC Studio (Thai RVC Master v4.8)", css=custom_theme_css) as app:
+    gr.Markdown("# DELTA RVC Studio (AI Voice Conversion System - v4.8)")
     gr.Markdown(
-        value=i18n(
-            "本软件以MIT协议开源, 作者不对软件具备任何控制力, 使用软件者、传播软件导出的声音者自负全责. <br>如不认可该条款, 则不能使用或引用软件包内任何代码和文件. 详见根目录<b>LICENSE</b>."
-        )
+        value="ระบบประมวลผลและฝึกสอนเสียง RVC โดยเฉพาะ พร้อมระบบบันทึก/กู้คืนเซสชันอัตโนมัติ ทำงานพื้นหลังต่อเนื่องแม้ปิดหน้าเว็บ และแท็บจัดเตรียมคลังเสียง OpenUtau <br>This software is open-source under the MIT license. The user holds sole responsibility for all generated and distributed content."
     )
+
+    with gr.Row():
+        global_job_bar = gr.Textbox(
+            label="🛡️ สถานะงานพื้นหลังทั้งหมด & เซสชันสำรอง (Persistent Background Jobs — ปิดหน้าเว็บได้ งานยังเดินต่อจนจบ)",
+            value=job_mgr.list_active_jobs_summary(),
+            lines=2,
+            interactive=False,
+            elem_classes=["delta-console-box"],
+        )
+        btn_global_refresh = gr.Button("🔄 รีเฟรชสถานะงานทั้งหมด (Reconnect)", scale=0)
+    btn_global_refresh.click(lambda: job_mgr.list_active_jobs_summary(), [], [global_job_bar], queue=False)
+
     with gr.Tabs():
-        with gr.TabItem(i18n("模型推理")):
+        with gr.TabItem("📖 คู่มือสอนใช้งาน & กรณีศึกษา (User Guide & Case Studies)"):
+            gr.Markdown(r"""
+## 📖 คู่มือสอนใช้งาน DELTA RVC Studio v4.8 พร้อมกรณีศึกษาการกรอกค่าที่ถูกต้อง
+
+ระบบมาพร้อมโมดูล **Studio Vocal Clean** อัตโนมัติ (ตัดเสียงเป่าไมค์ ลมพัด เสียงช๊อต และนอยส์พื้นหลัง พร้อมคงอารมณ์ร้องและลมหายใจ)
+
+### 🎤 ขั้นตอนการแปลงเสียงร้อง (Inference Workflow)
+1. **เลือกโมเดลเสียง (`.pth`):** ในแท็บ *การอนุมานโมเดล* เลือกโมเดลเป้าหมาย แล้วเลือกไฟล์ `.index` คู่กัน
+2. **ใส่พาธไฟล์เสียงต้นฉบับ:** เช่น `E:\Thai_RVC_WebUI_v.1.1\dataset\vocal_clean.wav` (แนะนำแยกเสียงร้องด้วยแท็บ UVR5 ก่อน)
+3. **กรอกค่าพารามิเตอร์ตามกรณีศึกษา (หรือกดปุ่มโหลดกรณีศึกษา 1 คลิกด้านล่างแท็บ Inference):**
+
+| กรณีศึกษาการแปลงเสียง | Pitch | Algorithm | Index Rate | Protect | Filter Radius | RMS Mix | ผลลัพธ์ที่ได้ |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| **เคส 1: เสียงร้องอารมณ์เต็ม (เพศเดียวกัน)** | `0` | `rmvpe` | `0.75` | `0.40` | `3` | `0.25` | เนื้อเสียงสมจริง มีลมหายใจและลูกคอครบ |
+| **เคส 2: นักร้องชาย ➡️ โมเดลหญิง** | `+12` | `rmvpe` | `0.72` | `0.38` | `3` | `0.25` | เสียงหญิงใสเป็นธรรมชาติ ไม่แหลมแตก |
+| **เคส 3: นักร้องหญิง ➡️ โมเดลชาย** | `-12` | `rmvpe` | `0.70` | `0.42` | `3` | `0.30` | เสียงชายทุ้มนุ่ม ไม่บวมไม่พร่า |
+| **เคส 4: เสียงต้นฉบับมีลม/เสียงซ่า** | `0` | `rmvpe` | `0.60` | `0.33` | `5` | `0.20` | ลดเสียงแทรกและลมหายใจแรงเกินไป |
+
+### 🧩 สถาปัตยกรรมและเนื้อหาการใช้งาน Thai RVC ฉบับสมบูรณ์ (Restored Ecosystem Reference)
+1. **ระบบ Dual-Server & Embedded Runtime:**
+  - **Thai RVC WebUI (`Program.py`):** พอร์ต `9378` (`http://127.0.0.1:9378`) | **DiffSinger WebUI (`DiffSinger/app.py`):** พอร์ต `20320` (`http://127.0.0.1:20320`, DDP `9379`)
+  - ใช้ `runtime\\python.exe` (Python `3.12.10`, ล้าง `PYTHONHOME`/`PYTHONPATH`, `PYTHONNOUSERSITE=1`) รองรับ CPU, NVIDIA CUDA, AMD DirectML และ Intel IPEX
+2. **กลไก Smart Batch Resume, Session Auto-Save & Background Persistence:**
+  - **Session Auto-Save:** บันทึกข้อมูลที่กรอกทั้งหมดลง `logs\session_backups\` อัตโนมัติ และกู้คืนค่าชุดเดิมทันทีเมื่อเปิดหน้าเว็บใหม่
+  - **Background Persistence:** งานเรนเดอร์และสร้างคลังเสียง OpenUtau ทำงานต่อเนื่องในพื้นหลังแม้ปิดเบราว์เซอร์ สามารถเปิดเว็บเดิมกลับมาเชื่อมต่อเพื่อดูสถานะต่อได้ทันที
+3. **การเชื่อมต่อ DiffSinger + RVC Bridge และการใช้งานใน Thai OpenUtau:**
+  - นำเสียงสังเคราะห์จาก DiffSinger ผ่าน `diffsinger_to_rvc_bridge.py` หรือใช้แท็บ **🎙️ จัดเตรียมคลังเสียง OpenUtau** เพื่อแยกโฟลเดอร์เรนเดอร์และสร้างชุดคลังเสียงพร้อม `oto.ini` อัตโนมัติ
+
+### 🏋️ ตารางกรณีศึกษาการฝึกสอนโมเดล (Training Case Studies)
+
+| กรณีศึกษาการเทรน | ชื่อการทดลอง (ตัวอย่าง) | Sample Rate | Version | Batch Size | Save Freq | Total Epochs | เหมาะสำหรับเครื่อง |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| **เคส A: เทรนมาตรฐานเสียงไทย** | `KochujangAI_v3` | `40k` | `v2` | `6` | `40` | `200` | การ์ดจอ NVIDIA VRAM 6–8 GB |
+| **เคส B: เครื่อง CPU / DirectML / แรมน้อย** | `Andromeda_CPU` | `40k` | `v2` | `2` | `25` | `150` | CPU ทั่วไป หรือ GPU VRAM 4 GB |
+| **เคส C: คุณภาพสตูดิโอสูงสุด** | `DeltaVocal_48k` | `48k` | `v2` | `8` | `50` | `300` | การ์ดจอ NVIDIA VRAM 12 GB+ |
+            """)
+
+        with gr.TabItem("การอนุมานโมเดล (Model Inference)"):
             with gr.Row():
-                sid0 = gr.Dropdown(label=i18n("推理音色"), choices=sorted(names))
+                sid0 = gr.Dropdown(label="เลือกเสียงเป้าหมาย (Select Target Voice)", choices=names)
                 with gr.Column():
                     refresh_button = gr.Button(
-                        i18n("刷新音色列表"), variant="primary"
+                        "รีเฟรชข้อมูลเสียงและดัชนี (Refresh Voice & Index Data)", variant="primary"
                     )
-                    clean_button = gr.Button(i18n("卸载音色省显存"), variant="primary")
+                    clean_button = gr.Button(
+                        "คืนค่าหน่วยความจำ VRAM (Clear VRAM)", variant="primary"
+                    )
                 spk_item = gr.Slider(
                     minimum=0,
                     maximum=2333,
                     step=1,
-                    label=i18n("请选择说话人id"),
+                    label="โปรดระบุหมายเลขผู้พูด (Please Select Speaker ID)",
                     value=0,
                     visible=False,
                     interactive=True,
                 )
-                spk_item_dropdown = gr.Dropdown(
-                    label=i18n("选择多说话人音色"),
-                    choices=[],
-                    value=None,
+                vram_status_box = gr.Textbox(
+                    label="สถานะหน่วยความจำ (VRAM Status)",
+                    value="",
+                    interactive=False,
                     visible=False,
-                    interactive=True,
                 )
-                clean_button.click(
-                    fn=clean, inputs=[], outputs=[sid0], api_name="infer_clean"
-                )
-            with gr.TabItem(i18n("单次推理")):
-                with gr.Group():
+                clean_button.click(fn=clear_vram, inputs=[], outputs=[vram_status_box], api_name="infer_clean", queue=False)
+
+            with gr.Tabs():
+                with gr.TabItem("การประมวลผลไฟล์เดี่ยว (Single File Processing)"):
+                    with gr.Group():
+                        with gr.Row():
+                            with gr.Column():
+                                vc_transform0 = gr.Number(
+                                    label="ปรับระดับเสียง (Pitch Shifting: Semitones, +12 Octave Up, -12 Octave Down)",
+                                    value=session_mgr.get_value("vc_transform0", 0),
+                                )
+                                input_audio0 = gr.Textbox(
+                                    label="เส้นทางไฟล์เสียงต้นฉบับ (Source Audio Path)",
+                                    placeholder=os.path.join(now_dir, "Test.wav"),
+                                    value=session_mgr.get_value("input_audio0", ""),
+                                )
+                                file_index1 = gr.Textbox(
+                                    label="เส้นทางไฟล์ดัชนีระบุเอง (Custom Feature Index Path)",
+                                    placeholder="logs/model.index",
+                                    value=session_mgr.get_value("file_index1", ""),
+                                    interactive=True,
+                                )
+                                file_index2 = gr.Dropdown(
+                                    label="เลือกไฟล์ดัชนีอัตโนมัติ (Auto-Select Index Path)",
+                                    choices=index_paths,
+                                    interactive=True,
+                                )
+                                f0method0 = gr.Radio(
+                                    label="อัลกอริทึมวิเคราะห์ระดับเสียง (Pitch Extraction Algorithm)",
+                                    choices=(
+                                        ["pm", "harvest", "crepe", "rmvpe"]
+                                        if config.dml is False
+                                        else ["pm", "harvest", "rmvpe"]
+                                    ),
+                                    value=session_mgr.get_value("f0method0", "rmvpe"),
+                                    interactive=True,
+                                )
+
+                            with gr.Column():
+                                resample_sr0 = gr.Slider(
+                                    minimum=0,
+                                    maximum=48000,
+                                    step=1,
+                                    label="ปรับอัตราสุ่มตัวอย่างซ้ำ (Resampling Rate, 0 = Off)",
+                                    value=session_mgr.get_value("resample_sr0", 0),
+                                    interactive=True,
+                                )
+                                rms_mix_rate0 = gr.Slider(
+                                    minimum=0,
+                                    maximum=1,
+                                    label="ความเข้มข้นของการผสานระดับเสียง (Volume Envelope Mix Rate)",
+                                    value=session_mgr.get_value("rms_mix_rate0", 0.25),
+                                    interactive=True,
+                                )
+                                protect0 = gr.Slider(
+                                    minimum=0,
+                                    maximum=0.5,
+                                    step=0.01,
+                                    label="การปกป้องพยัญชนะและเสียงหายใจ (Breath & Consonant Protection, 0.5 = Off)",
+                                    value=session_mgr.get_value("protect0", 0.40),
+                                    interactive=True,
+                                )
+                                filter_radius0 = gr.Slider(
+                                    minimum=0,
+                                    maximum=7,
+                                    step=1,
+                                    label="รัศมีตัวกรองเสียงรบกวน (Median Filter Radius)",
+                                    value=session_mgr.get_value("filter_radius0", 3),
+                                    interactive=True,
+                                )
+                                index_rate1 = gr.Slider(
+                                    minimum=0,
+                                    maximum=1,
+                                    label="สัดส่วนการใช้อิทธิพลดัชนี (Index Influence Ratio)",
+                                    value=session_mgr.get_value("index_rate1", 0.75),
+                                    interactive=True,
+                                )
+                                f0_file = gr.File(
+                                    label="ไฟล์เส้นโค้งระดับเสียง (F0 Curve File, Optional)",
+                                    visible=False,
+                                )
+
+                    with gr.Accordion("💡 ตัวอย่างการกรอกค่าที่ถูกต้อง & ปุ่มโหลดกรณีศึกษา (Inference Case Studies)", open=False):
+                        gr.Markdown(
+                            "คลิกปุ่มกรณีศึกษาด้านล่างเพื่อเติมค่า Pitch, Algorithm, Index Rate, Protect, Filter Radius และ RMS Mix ที่ถูกต้องทันที:"
+                        )
+                        with gr.Row():
+                            btn_rvc_case1 = gr.Button("📋 เคส 1: เสียงร้องอารมณ์เต็ม (เพศเดียวกัน: Pitch 0)")
+                            btn_rvc_case2 = gr.Button("📋 เคส 2: ชาย ➡️ หญิง (Pitch +12)")
+                            btn_rvc_case3 = gr.Button("📋 เคส 3: หญิง ➡️ ชาย (Pitch -12)")
+                            btn_rvc_case4 = gr.Button("📋 เคส 4: ต้นฉบับมีลม/นอยส์ (Filter 5)")
+
+                    with gr.Group():
+                        with gr.Column():
+                            with gr.Row():
+                                but0 = gr.Button("▶️ เริ่มประมวลผล (Start Rendering)", variant="primary")
+                                cancel_single_btn = gr.Button("🛑 ยกเลิกคิวการเรนเดอร์ (Cancel Render Queue)", variant="stop")
+                            with gr.Row():
+                                vc_output1 = gr.Textbox(label="สถานะการเรนเดอร์และโค้ดวิเคราะห์ (Render Status & Code Diagnostics)", lines=8, elem_classes=["delta-console-box"])
+                                vc_output2 = gr.Audio(
+                                    label="ผลลัพธ์เสียงที่สมบูรณ์แบบ (Perfect-Length Output Audio)"
+                                )
+
+                            single_render_event = but0.click(
+                                vc_single_bg,
+                                [
+                                    spk_item,
+                                    input_audio0,
+                                    vc_transform0,
+                                    f0_file,
+                                    f0method0,
+                                    file_index1,
+                                    file_index2,
+                                    index_rate1,
+                                    filter_radius0,
+                                    resample_sr0,
+                                    rms_mix_rate0,
+                                    protect0,
+                                ],
+                                [vc_output1, vc_output2],
+                                api_name="infer_convert",
+                            )
+                            cancel_single_btn.click(
+                                fn=safe_cancel_process,
+                                inputs=[],
+                                outputs=[vc_output1],
+                                cancels=[single_render_event],
+                                queue=False,
+                            )
+                            btn_rvc_case1.click(
+                                lambda: (0, "rmvpe", 0.75, 0.40, 3, 0.25, "📋 โหลดเคส 1: เสียงร้องอารมณ์เต็ม (Pitch=0, rmvpe, Index=0.75, Protect=0.40, Filter=3, RMS=0.25)"),
+                                [],
+                                [vc_transform0, f0method0, index_rate1, protect0, filter_radius0, rms_mix_rate0, vc_output1],
+                            )
+                            btn_rvc_case2.click(
+                                lambda: (12, "rmvpe", 0.72, 0.38, 3, 0.25, "📋 โหลดเคส 2: ชาย -> หญิง (Pitch=+12, rmvpe, Index=0.72, Protect=0.38, Filter=3, RMS=0.25)"),
+                                [],
+                                [vc_transform0, f0method0, index_rate1, protect0, filter_radius0, rms_mix_rate0, vc_output1],
+                            )
+                            btn_rvc_case3.click(
+                                lambda: (-12, "rmvpe", 0.70, 0.42, 3, 0.30, "📋 โหลดเคส 3: หญิง -> ชาย (Pitch=-12, rmvpe, Index=0.70, Protect=0.42, Filter=3, RMS=0.30)"),
+                                [],
+                                [vc_transform0, f0method0, index_rate1, protect0, filter_radius0, rms_mix_rate0, vc_output1],
+                            )
+                            btn_rvc_case4.click(
+                                lambda: (0, "rmvpe", 0.60, 0.33, 5, 0.20, "📋 โหลดเคส 4: ต้นฉบับมีลม/นอยส์ (Pitch=0, rmvpe, Index=0.60, Protect=0.33, Filter=5, RMS=0.20)"),
+                                [],
+                                [vc_transform0, f0method0, index_rate1, protect0, filter_radius0, rms_mix_rate0, vc_output1],
+                            )
+
+                with gr.TabItem("การประมวลผลแบบชุด (Batch Processing)"):
+                    gr.Markdown(
+                        "นำเข้าโฟลเดอร์ไฟล์เสียง หรืออัปโหลดหลายไฟล์เพื่อเรนเดอร์ด้วย RVC แบบต่อเนื่อง (รองรับโหมด Background ทำงานต่อแม้ปิดหน้าเว็บ)"
+                    )
                     with gr.Row():
                         with gr.Column():
-                            with gr.Row(equal_height=True):
-                                with gr.Column(scale=1, min_width=120):
-                                    vc_transform0 = gr.Number(
-                                        label=i18n("变调(整数, 半音数量, 升八度12降八度-12)"),
-                                        value=0,
-                                    )
-                                with gr.Column(scale=2, min_width=200):
-                                    f0method0 = gr.Radio(
-                                        label=i18n("选择音高提取算法"),
-                                        choices=["pm", "rmvpe", "fcpe"],
-                                        value="rmvpe",
-                                        interactive=True,
-                                    )
-                            input_audio0 = gr.Audio(
-                                label=i18n("拖拽或点击上传待处理音频"),
-                                source="upload",
-                                type="filepath",
+                            vc_transform1 = gr.Number(
+                                label="ปรับระดับเสียง (Pitch Shifting)",
+                                value=session_mgr.get_value("vc_transform1", 0),
+                            )
+                            opt_input = gr.Textbox(
+                                label="ไดเรกทอรีส่งออก (Output Directory)",
+                                value=session_mgr.get_value("opt_input", os.path.join(now_dir, "opt_rvc")),
+                            )
+                            file_index3 = gr.Textbox(
+                                label="เส้นทางไฟล์ดัชนี (Feature Index Path)",
+                                value=session_mgr.get_value("file_index3", ""),
+                                interactive=True,
+                            )
+                            file_index4 = gr.Dropdown(
+                                label="เลือกไฟล์ดัชนีอัตโนมัติ (Auto-Select Index)",
+                                choices=index_paths,
+                                interactive=True,
+                            )
+                            f0method1 = gr.Radio(
+                                label="อัลกอริทึมวิเคราะห์ระดับเสียง (Pitch Extraction Algorithm)",
+                                choices=(
+                                    ["pm", "harvest", "crepe", "rmvpe"]
+                                    if config.dml is False
+                                    else ["pm", "harvest", "rmvpe"]
+                                ),
+                                value=session_mgr.get_value("f0method1", "rmvpe"),
+                                interactive=True,
+                            )
+                            format1 = gr.Radio(
+                                label="รูปแบบไฟล์ปลายทาง (Export Format)",
+                                choices=["wav", "flac", "mp3", "m4a"],
+                                value=session_mgr.get_value("format1", "wav"),
                                 interactive=True,
                             )
 
                         with gr.Column():
-                            resample_sr0 = gr.Slider(
+                            resample_sr1 = gr.Slider(
                                 minimum=0,
                                 maximum=48000,
-                                label=i18n("后处理重采样至最终采样率，0为不进行重采样"),
-                                value=0,
                                 step=1,
+                                label="ปรับอัตราสุ่มตัวอย่างซ้ำ (Resampling Rate)",
+                                value=session_mgr.get_value("resample_sr1", 0),
                                 interactive=True,
                             )
-                            rms_mix_rate0 = gr.Slider(
+                            rms_mix_rate1 = gr.Slider(
                                 minimum=0,
                                 maximum=1,
-                                label=i18n(
-                                    "输入源音量包络替换输出音量包络融合比例，越靠近1越使用输出包络"
-                                ),
-                                value=0.25,
+                                label="ความเข้มข้นของการผสานระดับเสียง (Volume Envelope Mix Rate)",
+                                value=session_mgr.get_value("rms_mix_rate1", 0.25),
                                 interactive=True,
                             )
-                            protect0 = gr.Slider(
+                            protect1 = gr.Slider(
                                 minimum=0,
                                 maximum=0.5,
-                                label=i18n(
-                                    "保护清辅音和呼吸声，防止电音撕裂等artifact，拉满0.5不开启，调低加大保护力度但可能降低索引效果"
-                                ),
-                                value=0.33,
                                 step=0.01,
+                                label="การปกป้องพยัญชนะและเสียงหายใจ (Breath Protection)",
+                                value=session_mgr.get_value("protect1", 0.45),
                                 interactive=True,
                             )
-                            index_rate1 = gr.Slider(
+                            filter_radius1 = gr.Slider(
+                                minimum=0,
+                                maximum=7,
+                                step=1,
+                                label="รัศมีตัวกรองเสียงรบกวน (Median Filter Radius)",
+                                value=session_mgr.get_value("filter_radius1", 1),
+                                interactive=True,
+                            )
+                            index_rate2 = gr.Slider(
                                 minimum=0,
                                 maximum=1,
-                                label=i18n("检索特征占比"),
-                                value=0.75,
+                                label="สัดส่วนการใช้อิทธิพลดัชนี (Index Influence Ratio)",
+                                value=session_mgr.get_value("index_rate2", 0),
                                 interactive=True,
                             )
-                            file_index1 = gr.Textbox(
-                                label=i18n("特征检索库文件路径（选择模型后自动匹配，可手动修改）"),
-                                placeholder="C:\\Users\\Desktop\\model_example.index",
-                                interactive=True,
-                            )
-                            refresh_button.click(
-                                fn=change_choices,
-                                inputs=[],
-                                outputs=sid0,
-                                api_name="infer_refresh",
-                            )
-                with gr.Group():
-                    with gr.Column():
-                        but0 = gr.Button(i18n("转换"), variant="primary")
-                        with gr.Row():
-                            vc_output1 = gr.Textbox(label=i18n("输出信息"))
-                            vc_output2 = gr.Audio(
-                                label=i18n("输出音频(右下角三个点,点了可以下载)")
-                            )
 
-                        but0.click(
-                            report_missing_index,
-                            [file_index1],
-                            [],
-                            queue=False,
-                            api_name="infer_check_index",
+                    with gr.Row():
+                        dir_input = gr.Textbox(
+                            label="เส้นทางโฟลเดอร์ต้นฉบับ (Source Directory Path)",
+                            value=session_mgr.get_value("dir_input", ""),
+                            placeholder=os.path.join(now_dir, "dataset"),
                         )
-                        but0.click(
-                            vc_single_with_speaker,
-                            [
-                                spk_item,
-                                spk_item_dropdown,
-                                input_audio0,
-                                vc_transform0,
-                                f0method0,
-                                file_index1,
-                                index_rate1,
-                                resample_sr0,
-                                rms_mix_rate0,
-                                protect0,
-                            ],
-                            [vc_output1, vc_output2],
-                            api_name="infer_convert",
-                        )
-            with gr.TabItem(i18n("批量推理")):
-                gr.Markdown(
-                    value=i18n(
-                        "批量转换, 输入待转换音频文件夹, 或上传多个音频文件, 在指定文件夹(默认opt)下输出转换的音频. "
-                    )
-                )
-                with gr.Row():
-                    with gr.Column():
-                        vc_transform1 = gr.Number(
-                            label=i18n("变调(整数, 半音数量, 升八度12降八度-12)"),
-                            value=0,
-                        )
-                        opt_input = gr.Textbox(
-                            label=i18n("指定输出文件夹"), value="opt"
-                        )
-                        file_index3 = gr.Textbox(
-                            label=i18n("特征检索库文件路径（选择模型后自动匹配，可手动修改）"),
-                            value="",
-                            interactive=True,
-                        )
-                        f0method1 = gr.Radio(
-                            label=i18n("选择音高提取算法"),
-                            choices=["pm", "rmvpe", "fcpe"],
-                            value="rmvpe",
-                            interactive=True,
-                        )
-                        format1 = gr.Radio(
-                            label=i18n("导出文件格式"),
-                            choices=["wav", "flac", "mp3", "m4a"],
-                            value="wav",
-                            interactive=True,
+                        inputs = gr.File(
+                            file_count="multiple", label="หรือ อัปโหลดไฟล์เสียงหลายไฟล์ (Or Upload Multiple Files)"
                         )
 
-                    with gr.Column():
-                        resample_sr1 = gr.Slider(
-                            minimum=0,
-                            maximum=48000,
-                            label=i18n("后处理重采样至最终采样率，0为不进行重采样"),
-                            value=0,
-                            step=1,
-                            interactive=True,
+                    with gr.Row():
+                        but1 = gr.Button(
+                            "▶️ เริ่มประมวลผลแบบชุด (Start Batch Render)", variant="primary"
                         )
-                        rms_mix_rate1 = gr.Slider(
-                            minimum=0,
-                            maximum=1,
-                            label=i18n(
-                                "输入源音量包络替换输出音量包络融合比例，越靠近1越使用输出包络"
-                            ),
-                            value=1,
-                            interactive=True,
+                        but1_bg = gr.Button(
+                            "🛡️ รันแบบพื้นหลัง (Background — ปิดหน้าเว็บได้)", variant="primary"
                         )
-                        protect1 = gr.Slider(
-                            minimum=0,
-                            maximum=0.5,
-                            label=i18n(
-                                "保护清辅音和呼吸声，防止电音撕裂等artifact，拉满0.5不开启，调低加大保护力度但可能降低索引效果"
-                            ),
-                            value=0.33,
-                            step=0.01,
-                            interactive=True,
-                        )
-                        index_rate2 = gr.Slider(
-                            minimum=0,
-                            maximum=1,
-                            label=i18n("检索特征占比"),
-                            value=1,
-                            interactive=True,
-                        )
-                with gr.Row():
-                    dir_input = gr.Textbox(
-                        label=i18n(
-                            "输入待处理音频文件夹路径(去文件管理器地址栏拷就行了)"
-                        ),
-                        placeholder="C:\\Users\\Desktop\\input_vocal_dir",
-                    )
-                    inputs = gr.File(
-                        file_count="multiple",
-                        label=i18n("也可批量输入音频文件, 二选一, 优先读文件夹"),
+                        but1_reconnect = gr.Button("🔄 ดึงสถานะงานพื้นหลังล่าสุด")
+                        cancel_btn = gr.Button("🛑 ยกเลิกคำสั่ง (Cancel Render)", variant="stop")
+                    vc_output3 = gr.Textbox(
+                        label="สถานะคิวการเรนเดอร์แบบชุดและการยกเลิกคิว (Batch Render Queue & Cancel Status)",
+                        value=job_mgr.get_status_text("batch_render"),
+                        lines=10,
+                        elem_classes=["delta-console-box"],
                     )
 
-                with gr.Row():
-                    but1 = gr.Button(i18n("转换"), variant="primary")
-                    vc_output3 = gr.Textbox(label=i18n("输出信息"))
-
-                    but1.click(
-                        report_missing_index,
-                        [file_index3],
-                        [],
-                        queue=False,
-                        api_name="infer_check_index_batch",
-                    )
-                    but1.click(
-                        vc_multi_with_speaker,
+                    render_event = but1.click(
+                        batch_render_bg,
                         [
+                            sid0,
                             spk_item,
-                            spk_item_dropdown,
                             dir_input,
                             opt_input,
                             inputs,
                             vc_transform1,
                             f0method1,
                             file_index3,
+                            file_index4,
                             index_rate2,
+                            filter_radius1,
                             resample_sr1,
                             rms_mix_rate1,
                             protect1,
@@ -2075,417 +1895,374 @@ with gr.Blocks(title="RVC WebUI", css=TRAINING_INFO_CSS) as app:
                         [vc_output3],
                         api_name="infer_convert_batch",
                     )
-                sid0.change(
-                    fn=vc.get_vc,
-                    inputs=[sid0, protect0, protect1],
-                    outputs=[
-                        spk_item,
-                        spk_item_dropdown,
-                        protect0,
-                        protect1,
-                        file_index1,
-                        file_index3,
-                    ],
-                    api_name="infer_change_voice",
+                    but1_bg.click(
+                        start_batch_render_background,
+                        [
+                            sid0,
+                            spk_item,
+                            dir_input,
+                            opt_input,
+                            vc_transform1,
+                            f0method1,
+                            file_index3,
+                            file_index4,
+                            index_rate2,
+                            filter_radius1,
+                            resample_sr1,
+                            rms_mix_rate1,
+                            protect1,
+                            format1,
+                        ],
+                        [vc_output3],
+                    )
+                    but1_reconnect.click(
+                        lambda: job_mgr.get_status_text("batch_render"),
+                        [],
+                        [vc_output3],
+                        queue=False,
+                    )
+                    cancel_btn.click(
+                        fn=safe_cancel_process,
+                        inputs=[],
+                        outputs=[vc_output3],
+                        cancels=[render_event],
+                        queue=False,
+                    )
+
+            refresh_button.click(
+                fn=change_choices,
+                inputs=[],
+                outputs=[sid0, file_index2, file_index4],
+                api_name="infer_refresh",
+                queue=False,
+            )
+            sid0.change(
+                fn=_on_select_model,
+                inputs=[sid0, protect0, protect1],
+                outputs=[spk_item, protect0, protect1, file_index2, file_index4],
+                api_name="infer_change_voice",
+            )
+
+        with gr.TabItem("🎙️ จัดเตรียมคลังเสียง OpenUtau (OpenUtau VB Maker)"):
+            gr.Markdown(
+                "### 🎙️ ระบบจัดเตรียมคลังเสียง OpenUtau\n"
+                "- อ่านไฟล์ต้นฉบับจาก `\\For OpenUtau VB Making\\A Voicebank File`\n"
+                "- แยกโฟลเดอร์ **ไฟล์เสียงที่เรนเดอร์** ออกจาก **โฟลเดอร์ชุดคลังเสียง OpenUtau** อย่างชัดเจน\n"
+                "- คัดลอกไฟล์ **`oto.ini`** จากจุดที่เรนเดอร์/ต้นทางมาด้วยเสมอเมื่อเริ่มงาน และทำงานต่อในพื้นหลังแม้ปิดหน้าเว็บ"
+            )
+            with gr.Row():
+                ou_vb_name = gr.Textbox(
+                    label="ชื่อคลังเสียง OpenUtau (Voicebank Name)",
+                    value=session_mgr.get_value("ou_vb_name", "DELTA_OpenUtau_VB"),
                 )
-                spk_item.change(
-                    fn=update_speaker_index,
-                    inputs=[sid0, spk_item, spk_item_dropdown],
-                    outputs=[file_index1, file_index3],
-                    queue=False,
-                    api_name="infer_change_speaker_index_slider",
+                ou_source_dir = gr.Textbox(
+                    label=f"โฟลเดอร์ต้นฉบับ (ค่าเริ่มต้น: \\{DEFAULT_VB_SOURCE_REL})",
+                    value=session_mgr.get_value("ou_source_dir", resolve_vb_source_dir(now_dir)),
                 )
-                spk_item_dropdown.change(
-                    fn=update_dropdown_speaker_index,
-                    inputs=[sid0, spk_item_dropdown],
-                    outputs=[file_index1, file_index3],
-                    queue=False,
-                    api_name="infer_change_speaker_index_dropdown",
+            with gr.Row():
+                ou_render_dir = gr.Textbox(
+                    label="1. โฟลเดอร์เก็บไฟล์เสียงที่เรนเดอร์ (แยกเฉพาะไฟล์เสียงเรนเดอร์)",
+                    value=session_mgr.get_value(
+                        "ou_render_dir",
+                        os.path.join(now_dir, "opt", "OpenUtau_Rendered_Audio"),
+                    ),
                 )
-        with gr.TabItem(i18n("人声伴奏分离&去混响")):
+                ou_vb_out_dir = gr.Textbox(
+                    label="2. โฟลเดอร์ปลายทางชุดคลังเสียง OpenUtau (Voicebank Package พร้อม oto.ini)",
+                    value=session_mgr.get_value(
+                        "ou_vb_out_dir",
+                        os.path.join(now_dir, "UTAU_Export"),
+                    ),
+                )
+            with gr.Row():
+                ou_scan_btn = gr.Button("🔎 สแกนไฟล์ต้นฉบับ & oto.ini")
+                ou_start_btn = gr.Button("🚀 เริ่มจัดเตรียมคลังเสียง (Background Mode)", variant="primary")
+                ou_refresh_btn = gr.Button("🔄 ดึงสถานะงานล่าสุด (Reconnect)")
+                ou_cancel_btn = gr.Button("🛑 ยกเลิกงาน", variant="stop")
+
+            ou_status_box = gr.Textbox(
+                label="สถานะการจัดเตรียมคลังเสียง OpenUtau (Persistent Log)",
+                value=job_mgr.get_status_text("openutau_vb"),
+                lines=12,
+                interactive=False,
+                elem_classes=["delta-console-box"],
+            )
+
+            def _ou_scan_action(vb_name, src_dir, rnd_dir, vb_dir):
+                session_mgr.save_fields({
+                    "ou_vb_name": vb_name,
+                    "ou_source_dir": src_dir,
+                    "ou_render_dir": rnd_dir,
+                    "ou_vb_out_dir": vb_dir,
+                })
+                info = scan_voicebank_source(resolve_vb_source_dir(now_dir, src_dir))
+                return info["summary"]
+
+            def _ou_start_action(vb_name, src_dir, rnd_dir, vb_dir):
+                session_mgr.save_fields({
+                    "ou_vb_name": vb_name,
+                    "ou_source_dir": src_dir,
+                    "ou_render_dir": rnd_dir,
+                    "ou_vb_out_dir": vb_dir,
+                })
+                return job_mgr.start_job(
+                    job_key="openutau_vb",
+                    title=f"OpenUtau VB: {vb_name}",
+                    target_fn=run_openutau_vb_pipeline,
+                    kwargs={
+                        "project_root": now_dir,
+                        "vb_name": vb_name,
+                        "source_dir": src_dir,
+                        "render_output_dir": rnd_dir,
+                        "vb_package_dir": vb_dir,
+                    },
+                )
+
+            ou_scan_btn.click(
+                _ou_scan_action,
+                [ou_vb_name, ou_source_dir, ou_render_dir, ou_vb_out_dir],
+                [ou_status_box],
+            )
+            ou_start_btn.click(
+                _ou_start_action,
+                [ou_vb_name, ou_source_dir, ou_render_dir, ou_vb_out_dir],
+                [ou_status_box],
+            )
+            ou_refresh_btn.click(
+                lambda: job_mgr.get_status_text("openutau_vb"),
+                [],
+                [ou_status_box],
+                queue=False,
+            )
+            ou_cancel_btn.click(
+                lambda: job_mgr.cancel_job("openutau_vb"),
+                [],
+                [ou_status_box],
+                queue=False,
+            )
+
+        with gr.TabItem("เครื่องมือแยกเสียง (UVR5 Separation)"):
             with gr.Group():
                 gr.Markdown(
-                    value=i18n(
-                        "人声、伴奏与混响批量处理，使用pymss/MSST模型。"
-                    )
+                    "ระบบแยกเสียงร้องและเสียงดนตรีด้วยโมเดล UVR5 เพื่อเตรียมไฟล์เสียงก่อนเข้าสู่กระบวนการ RVC"
                 )
                 with gr.Row():
                     with gr.Column():
                         dir_wav_input = gr.Textbox(
-                            label=i18n("输入待处理音频文件夹路径"),
-                            placeholder="C:\\Users\\Desktop\\todo-songs",
+                            label="โฟลเดอร์เสียงต้นฉบับ (Input Audio Directory)",
+                            placeholder=os.path.join(now_dir, "Input_UVR"),
+                            value=session_mgr.get_value("dir_wav_input", ""),
                         )
                         wav_inputs = gr.File(
                             file_count="multiple",
-                            label=i18n("也可批量输入音频文件, 二选一, 优先读文件夹"),
+                            label="หรือ อัปโหลดไฟล์เสียง (Or Upload Audio Files)",
                         )
                     with gr.Column():
                         model_choose = gr.Dropdown(
-                            label=i18n("处理方式"),
-                            choices=pymss_names,
-                            value=pymss_names[0],
+                            label="เลือกโมเดล (Select Model)", choices=uvr5_names
+                        )
+                        agg = gr.Slider(
+                            minimum=0,
+                            maximum=20,
+                            step=1,
+                            label="ความดุดันในการสกัดเสียง (Aggressiveness)",
+                            value=10,
                             interactive=True,
-                        )
-                        model_info = gr.Textbox(
-                            label=i18n("底层模型"),
-                            value=get_model_info(pymss_names[0]),
-                            interactive=False,
-                        )
-                        model_choose.change(
-                            get_model_info,
-                            [model_choose],
-                            [model_info],
-                            queue=False,
+                            visible=False,
                         )
                         opt_vocal_root = gr.Textbox(
-                            label=i18n("主结果文件夹"), value="opt"
+                            label="โฟลเดอร์สำหรับเสียงหลัก (Output Vocal Directory)",
+                            value=session_mgr.get_value("opt_vocal_root", "opt"),
                         )
                         opt_ins_root = gr.Textbox(
-                            label=i18n("分离残余文件夹"), value="opt"
+                            label="โฟลเดอร์สำหรับเสียงดนตรี (Output Instrument Directory)",
+                            value=session_mgr.get_value("opt_ins_root", "opt"),
                         )
                         format0 = gr.Radio(
-                            label=i18n("导出文件格式"),
+                            label="รูปแบบไฟล์ (Export Format)",
                             choices=["wav", "flac", "mp3", "m4a"],
-                            value="flac",
+                            value=session_mgr.get_value("format0", "flac"),
                             interactive=True,
                         )
-                    with gr.Row():
-                        but2 = gr.Button(i18n("转换"), variant="primary")
-                        stop_pymss_button = gr.Button(
-                            i18n("停止分离"), variant="stop", visible=False
-                        )
-                    pymss_progress = gr.HTML(
-                        value=render_pymss_progress(0, "等待开始", "idle")
-                    )
-                    vc_output4 = gr.Textbox(label=i18n("输出信息"))
-                    but2.click(
-                        run_pymss_separation,
-                        [
-                            model_choose,
-                            dir_wav_input,
-                            opt_vocal_root,
-                            wav_inputs,
-                            opt_ins_root,
-                            format0,
-                        ],
-                        [vc_output4, pymss_progress, but2, stop_pymss_button],
-                        api_name="pymss_separate",
-                    )
-                    stop_pymss_button.click(
-                        stop_pymss_webui,
-                        [],
-                        [vc_output4, pymss_progress, but2, stop_pymss_button],
-                        queue=False,
-                    )
-        with gr.TabItem(i18n("训练")):
-            gr.Markdown(
-                value=i18n(
-                    "step1: 填写实验配置. 实验数据放在logs下, 每个实验一个文件夹, 需手工输入实验名路径, 内含实验配置, 日志, 训练得到的模型文件. "
+                but2 = gr.Button("▶️ เริ่มการแยกเสียง (Start Separation)", variant="primary")
+                vc_output4 = gr.Textbox(label="สถานะการทำงาน (Operation Log)", lines=8, elem_classes=["delta-console-box"])
+                but2.click(
+                    uvr_bg,
+                    [
+                        model_choose,
+                        dir_wav_input,
+                        opt_vocal_root,
+                        wav_inputs,
+                        opt_ins_root,
+                        agg,
+                        format0,
+                    ],
+                    [vc_output4],
+                    api_name="uvr_convert",
                 )
-            )
+
+        with gr.TabItem("การฝึกสอนโมเดล RVC (Training)"):
+            gr.Markdown("ตั้งค่าและดำเนินการฝึกสอนโมเดลเสียง RVC ของคุณ (Setup and execute RVC voice model training).")
+            with gr.Accordion("💡 ตัวอย่างการกรอกค่าที่ถูกต้อง & ปุ่มโหลดกรณีศึกษาการเทรน (Training Case Studies)", open=False):
+                gr.Markdown(
+                    "- **ชื่อการทดลอง:** ใช้ภาษาอังกฤษไม่มีเว้นวรรค เช่น `KochujangAI_v3`\n"
+                    "- **โฟลเดอร์ชุดข้อมูล:** วางไฟล์เสียงร้องสะอาด `.wav` ความยาวรวม 5–15 นาที ใน `dataset/<ชื่อนักร้อง>`\n"
+                    "- กดปุ่มกรณีศึกษาด้านล่างเพื่อเติมค่าที่เหมาะสมกับสเปกเครื่องของคุณทันที:"
+                )
+                with gr.Row():
+                    btn_tr_case_std = gr.Button("📋 เคส A: เทรนมาตรฐาน GPU 6–8GB (40k / v2 / Batch 6 / 200 รอบ)")
+                    btn_tr_case_cpu = gr.Button("📋 เคส B: เครื่อง CPU หรือ VRAM 4GB (40k / v2 / Batch 2 / 150 รอบ)")
+                    btn_tr_case_hq = gr.Button("📋 เคส C: สตูดิโอสูงสุด GPU 12GB+ (48k / v2 / Batch 8 / 300 รอบ)")
             with gr.Row():
-                exp_dir1 = gr.Textbox(label=i18n("输入实验名，例如：test"))
+                exp_dir1 = gr.Textbox(
+                    label="ชื่อการทดลอง (Experiment Name)",
+                    value=session_mgr.get_value("exp_dir1", "RVC_Model"),
+                )
                 sr2 = gr.Radio(
-                    label=i18n("目标采样率"),
+                    label="อัตราการสุ่มตัวอย่างเป้าหมาย (Target Sample Rate)",
                     choices=["40k", "48k"],
-                    value="40k",
+                    value=session_mgr.get_value("sr2", "40k"),
                     interactive=True,
                 )
                 if_f0_3 = gr.Radio(
-                    label=i18n("模型是否带音高指导(唱歌一定要, 语音可以不要)"),
+                    label="ใช้การชี้นำระดับเสียงหรือไม่? (Use Pitch Guidance?)",
                     choices=[True, False],
-                    value=True,
+                    value=session_mgr.get_value("if_f0_3", True),
                     interactive=True,
                 )
                 version19 = gr.Radio(
-                    label=i18n("版本"),
+                    label="เวอร์ชันของโมเดล (Model Version)",
                     choices=["v1", "v2"],
-                    value="v2",
+                    value=session_mgr.get_value("version19", "v2"),
                     interactive=True,
-                    visible=True,
                 )
                 np7 = gr.Slider(
-                    minimum=0,
-                    maximum=config.n_cpu,
+                    minimum=1,
+                    maximum=max(1, config.n_cpu),
                     step=1,
-                    label=i18n("提取音高和处理数据使用的CPU进程数"),
-                    value=int(np.ceil(config.n_cpu / 1.5)),
+                    label="เธรด CPU ที่ใช้ (CPU Threads Used)",
+                    value=session_mgr.get_value("np7", max(1, int(np.ceil(config.n_cpu / 1.5)))),
                     interactive=True,
                 )
+
             with gr.Group():
-                gr.Markdown(
-                    value=i18n(
-                        "step2a: 扫描训练音频并进行切片归一化，在实验目录下生成训练wav文件。"
+                with gr.Row():
+                    trainset_dir4 = gr.Textbox(
+                        label="โฟลเดอร์ชุดข้อมูล (Dataset Directory)",
+                        value=session_mgr.get_value("trainset_dir4", os.path.join(now_dir, "dataset")),
                     )
-                )
-                with gr.Row(equal_height=False):
-                    with gr.Column(scale=5, min_width=420):
-                        with gr.Row():
-                            with gr.Column(
-                                scale=0,
-                                min_width=270,
-                                elem_id="training-mode-column",
-                            ):
-                                training_mode = gr.Radio(
-                                    label=i18n("训练集类型"),
-                                    choices=[i18n("单说话人"), i18n("多说话人")],
-                                    value=i18n("单说话人"),
-                                    interactive=True,
-                                    elem_id="training-mode-selector",
-                                )
-                            with gr.Column(
-                                scale=0,
-                                min_width=44,
-                                elem_id="multispeaker-help-column",
-                            ):
-                                multispeaker_help = gr.HTML(
-                                    value=(
-                                        '<div class="multispeaker-help" tabindex="0">?'
-                                        '<div class="multispeaker-help-popup">'
-                                        '<div class="multispeaker-help-warning">%s</div>%s'
-                                        "</div></div>"
-                                        % (
-                                            html.escape(
-                                                i18n(
-                                                    "注意：多说话人训练音色还原度不一定有单说话人分开训练好！"
-                                                )
-                                            ),
-                                            html.escape(
-                                                i18n(
-                                                    "多说话人总文件夹只扫描根目录下的直接子文件夹，根目录文件会被忽略。\n子文件夹必须命名为x_y_z：x是说话人名称，y是说话人ID（0~109，共110个），z是训练集重复次数。\n也可以到右侧“多说话人训练集辅助”编辑并提交训练集清单。"
-                                                )
-                                            ).replace("\n", "<br>"),
-                                        )
-                                    )
-                                )
-                        with gr.Row():
-                            trainset_dir4 = gr.Textbox(
-                                label=i18n(
-                                    "输入训练文件夹路径，例如：E:\\我的训练集"
-                                ),
-                            )
-                            spk_id5 = gr.Slider(
-                                minimum=0,
-                                maximum=109,
-                                step=1,
-                                label=i18n("请指定说话人id"),
-                                value=0,
-                                interactive=True,
-                            )
-                    with gr.Column(scale=1, min_width=150):
-                        but1 = gr.Button(i18n("处理数据"), variant="primary")
-                        stop_but1 = gr.Button(
-                            i18n("停止处理数据"), variant="stop", visible=False
-                        )
-                    with gr.Column(
-                        scale=3,
-                        min_width=280,
-                        elem_id="step2a-output-column",
-                    ):
-                        info1 = gr.Textbox(
-                            label=i18n("输出信息"),
-                            value="",
-                            lines=5,
-                            max_lines=5,
-                            elem_id="training-info-step2a",
-                        )
-                but1.click(
-                    preprocess_dataset,
-                    [trainset_dir4, exp_dir1, sr2, np7, training_mode],
-                    [info1, but1, stop_but1],
-                    api_name="train_preprocess",
-                )
-                stop_but1.click(
-                    stop_preprocess_dataset,
-                    [],
-                    [info1, but1, stop_but1],
-                    queue=False,
-                )
-                training_mode.change(
-                    change_training_mode,
-                    [training_mode],
-                    [trainset_dir4, spk_id5],
-                    queue=False,
-                )
+                    spk_id5 = gr.Slider(
+                        minimum=0, maximum=4, step=1, label="หมายเลขผู้พูด (Speaker ID)", value=0, interactive=True
+                    )
+                    but_prep = gr.Button("⚙️ ประมวลผลข้อมูล (Process Data)", variant="primary")
+                    info1 = gr.Textbox(label="สถานะการเตรียมข้อมูลเต็มระบบ (Preprocess Console)", value="", lines=6, elem_classes=["delta-console-box"])
+                    but_prep.click(
+                        preprocess_dataset_bg,
+                        [trainset_dir4, exp_dir1, sr2, np7],
+                        [info1],
+                        api_name="train_preprocess",
+                    )
+
             with gr.Group():
-                gr.Markdown(
-                    value=i18n(
-                        "step2b: 音高与hubert语义特征提取"
-                    )
-                )
-                with gr.Row(equal_height=False):
-                    with gr.Column(scale=3, min_width=320):
+                with gr.Row():
+                    with gr.Column():
                         gpus6 = gr.Textbox(
-                            label=i18n(
-                                "hubert:以-分隔输入使用的卡号, 例如 0-1-2 使用卡0和卡1和卡2"
-                            ),
-                            value=feature_gpus,
+                            label="หมายเลข GPU (GPU IDs)",
+                            value=gpus,
                             interactive=True,
                             visible=F0GPUVisible,
+                        )
+                        gpu_info9 = gr.Textbox(
+                            label="ข้อมูลระบบฮาร์ดแวร์ (Hardware Info)",
+                            value=gpu_info,
+                            visible=F0GPUVisible,
+                        )
+                    with gr.Column():
+                        f0method8 = gr.Radio(
+                            label="อัลกอริทึมสกัดระดับเสียง (Pitch Extraction Algorithm)",
+                            choices=["pm", "harvest", "dio", "rmvpe", "rmvpe_gpu"],
+                            value=session_mgr.get_value("f0method8", "rmvpe"),
+                            interactive=True,
                         )
                         gpus_rmvpe = gr.Textbox(
-                            label=i18n(
-                                "rmvpe卡号配置：以-分隔输入使用的不同进程卡号,例如0-0-1使用在卡0上跑2个进程并在卡1上跑1个进程"
-                            ),
-                            value=feature_gpus,
+                            label="GPU สำหรับ RMVPE (GPUs for RMVPE)",
+                            value=gpus,
                             interactive=True,
                             visible=F0GPUVisible,
                         )
-                    with gr.Column(scale=2, min_width=260):
-                        gpu_info9 = gr.Textbox(
-                            label=i18n("显卡信息"), value=gpu_info, visible=F0GPUVisible
-                        )
-                        f0method8 = gr.Radio(
-                            label=i18n("选择音高提取算法"),
-                            choices=["pm", "rmvpe"],
-                            value=default_training_f0_method,
-                            interactive=True,
-                        )
-                    with gr.Column(scale=1, min_width=150):
-                        but2 = gr.Button(i18n("特征提取"), variant="primary")
-                        stop_but2 = gr.Button(
-                            i18n("停止特征提取"), variant="stop", visible=False
-                        )
-                    with gr.Column(
-                        scale=3,
-                        min_width=280,
-                        elem_id="step2b-output-column",
-                    ):
-                        info2 = gr.Textbox(
-                            label=i18n("输出信息"),
-                            value="",
-                            lines=8,
-                            max_lines=8,
-                            elem_id="training-info-step2b",
-                        )
-                f0method8.change(
-                    fn=change_f0_method,
-                    inputs=[f0method8],
-                    outputs=[gpus_rmvpe],
-                )
-                but2.click(
-                    extract_f0_feature,
-                    [
-                        gpus6,
-                        np7,
-                        f0method8,
-                        if_f0_3,
-                        exp_dir1,
-                        version19,
-                        gpus_rmvpe,
-                    ],
-                    [info2, but2, stop_but2],
-                    api_name="train_extract_f0_feature",
-                )
-                stop_but2.click(
-                    stop_extract_f0_feature,
-                    [],
-                    [info2, but2, stop_but2],
-                    queue=False,
-                )
+                    but_feat = gr.Button("⚙️ สกัดคุณลักษณะเสียง (Extract Features)", variant="primary")
+                    info2 = gr.Textbox(label="สถานะการสกัดคุณลักษณะเต็มระบบ (Feature Extraction Console)", value="", lines=8, max_lines=12, elem_classes=["delta-console-box"])
+                    f0method8.change(fn=change_f0_method, inputs=[f0method8], outputs=[gpus_rmvpe])
+                    but_feat.click(
+                        extract_f0_feature_bg,
+                        [gpus6, np7, f0method8, if_f0_3, exp_dir1, version19, gpus_rmvpe],
+                        [info2],
+                        api_name="train_extract_f0_feature",
+                    )
+
             with gr.Group():
-                gr.Markdown(value=i18n("step3: 填写训练设置, 开始训练模型和索引"))
                 with gr.Row():
                     save_epoch10 = gr.Slider(
                         minimum=1,
                         maximum=50,
                         step=1,
-                        label=i18n("保存频率save_every_epoch"),
-                        value=5,
+                        label="ความถี่ในการบันทึก / รอบ (Save Frequency)",
+                        value=session_mgr.get_value("save_epoch10", 40),
                         interactive=True,
                     )
                     total_epoch11 = gr.Slider(
                         minimum=2,
-                        maximum=1200,
+                        maximum=1000,
                         step=1,
-                        label=i18n("总训练轮数total_epoch"),
-                        value=20,
+                        label="จำนวนรอบทั้งหมด (Total Epochs)",
+                        value=session_mgr.get_value("total_epoch11", 200),
                         interactive=True,
                     )
                     batch_size12 = gr.Slider(
                         minimum=1,
                         maximum=40,
                         step=1,
-                        label=i18n("每张显卡的batch_size"),
-                        value=default_batch_size,
+                        label="ขนาดแบทช์ต่อ GPU (Batch Size per GPU)",
+                        value=session_mgr.get_value("batch_size12", default_batch_size),
                         interactive=True,
                     )
                     if_save_latest13 = gr.Radio(
-                        label=i18n("是否仅保存最新的ckpt文件以节省硬盘空间"),
-                        choices=[i18n("是"), i18n("否")],
-                        value=i18n("否"),
-                        interactive=True,
+                        label="บันทึกเฉพาะโมเดลล่าสุด? (Save only latest?)", choices=["Yes", "No"], value="Yes", interactive=True
                     )
                     if_cache_gpu17 = gr.Radio(
-                        label=i18n(
-                            "是否缓存所有训练集至显存. 10min以下小数据可缓存以加速训练, 大数据缓存会炸显存也加不了多少速"
-                        ),
-                        choices=[i18n("是"), i18n("否")],
-                        value=i18n("否"),
-                        interactive=True,
+                        label="แคชข้อมูลลง VRAM? (Cache to VRAM?)", choices=["Yes", "No"], value="Yes" if if_gpu_ok else "No", interactive=True
                     )
                     if_save_every_weights18 = gr.Radio(
-                        label=i18n(
-                            "是否在每次保存时间点将最终小模型保存至weights文件夹"
-                        ),
-                        choices=[i18n("是"), i18n("否")],
-                        value=i18n("否"),
-                        interactive=True,
+                        label="บันทึกไฟล์น้ำหนักเป็นระยะ? (Save weights periodically?)", choices=["Yes", "No"], value="Yes", interactive=True
                     )
+
+                default_g, default_d = get_pretrained_models("_v2", "f0", "40k")
                 with gr.Row():
                     pretrained_G14 = gr.Textbox(
-                        label=i18n("加载预训练底模G路径"),
-                        value="assets/pretrained_v2/f0G40k.pth",
-                        interactive=True,
+                        label="โมเดลพื้นฐาน G (Pretrained G)", value=default_g, interactive=True
                     )
                     pretrained_D15 = gr.Textbox(
-                        label=i18n("加载预训练底模D路径"),
-                        value="assets/pretrained_v2/f0D40k.pth",
-                        interactive=True,
+                        label="โมเดลพื้นฐาน D (Pretrained D)", value=default_d, interactive=True
                     )
-                    sr2.change(
-                        change_sr2,
-                        [sr2, if_f0_3, version19],
-                        [pretrained_G14, pretrained_D15],
-                    )
+
+                    sr2.change(change_sr2, [sr2, if_f0_3, version19], [pretrained_G14, pretrained_D15])
                     version19.change(
-                        change_version19,
-                        [sr2, if_f0_3, version19],
-                        [pretrained_G14, pretrained_D15, sr2],
+                        change_version19, [sr2, if_f0_3, version19], [pretrained_G14, pretrained_D15, sr2]
                     )
                     if_f0_3.change(
-                        change_f0,
-                        [if_f0_3, sr2, version19],
-                        [f0method8, gpus_rmvpe, pretrained_G14, pretrained_D15],
+                        change_f0, [if_f0_3, sr2, version19], [f0method8, gpus_rmvpe, pretrained_G14, pretrained_D15]
                     )
                     gpus16 = gr.Textbox(
-                        label=i18n(
-                            "以-分隔输入使用的卡号, 例如   0-1-2   使用卡0和卡1和卡2"
-                        ),
-                        value=gpus,
-                        interactive=True,
+                        label="GPU สำหรับฝึกสอน (GPUs for Training)", value=gpus, interactive=True
                     )
-                    but3 = gr.Button(i18n("训练模型"), variant="primary")
-                    stop_but3 = gr.Button(
-                        i18n("停止训练模型"), variant="stop", visible=False
-                    )
-                    but4 = gr.Button(i18n("训练特征索引"), variant="primary")
-                    stop_but4 = gr.Button(
-                        i18n("停止训练索引"), variant="stop", visible=False
-                    )
-                    but5 = gr.Button(i18n("一键训练"), variant="primary")
-                    stop_but5 = gr.Button(
-                        i18n("停止一键训练"), variant="stop", visible=False
-                    )
-                    info3 = gr.Textbox(
-                        label=i18n("输出信息"),
-                        value="",
-                        lines=8,
-                        max_lines=8,
-                        elem_id="training-info-step3",
-                    )
+
+                    but3 = gr.Button("🚀 เริ่มฝึกสอนโมเดล (Train Model)", variant="primary")
+                    but4 = gr.Button("📈 ฝึกสอนดัชนีคุณลักษณะ (Train Feature Index)", variant="primary")
+                    but5 = gr.Button("⚡ ฝึกสอนอัตโนมัติแบบครบวงจร (One-Click Training)", variant="primary")
+                    info3 = gr.Textbox(label="สถานะการเทรนโมเดลเต็มระบบ (Full-System Training Console)", value="", lines=10, max_lines=16, elem_classes=["delta-console-box"])
+
                     but3.click(
-                        click_train,
+                        click_train_bg,
                         [
                             exp_dir1,
                             sr2,
@@ -2501,30 +2278,13 @@ with gr.Blocks(title="RVC WebUI", css=TRAINING_INFO_CSS) as app:
                             if_cache_gpu17,
                             if_save_every_weights18,
                             version19,
-                            training_mode,
                         ],
-                        [info3, but3, stop_but3, sid0],
+                        info3,
                         api_name="train_start",
                     )
-                    stop_but3.click(
-                        stop_train_model,
-                        [],
-                        [info3, but3, stop_but3],
-                        queue=False,
-                    )
-                    but4.click(
-                        train_index,
-                        [exp_dir1, version19, training_mode],
-                        [info3, but4, stop_but4],
-                    )
-                    stop_but4.click(
-                        stop_train_index,
-                        [],
-                        [info3, but4, stop_but4],
-                        queue=False,
-                    )
+                    but4.click(train_index_bg, [exp_dir1, version19], info3, api_name="train_index")
                     but5.click(
-                        train1key,
+                        train1key_bg,
                         [
                             exp_dir1,
                             sr2,
@@ -2544,301 +2304,217 @@ with gr.Blocks(title="RVC WebUI", css=TRAINING_INFO_CSS) as app:
                             if_save_every_weights18,
                             version19,
                             gpus_rmvpe,
-                            training_mode,
                         ],
-                        [info3, but5, stop_but5, sid0],
+                        info3,
                         api_name="train_start_all",
                     )
-                    stop_but5.click(
-                        stop_train1key,
+                    btn_tr_case_std.click(
+                        lambda: ("KochujangAI_v3", "40k", True, "v2", 40, 200, 6, "📋 โหลดเคส A (มาตรฐาน 40k/v2/Batch=6/200 รอบ) เรียบร้อยครับ"),
                         [],
-                        [info3, but5, stop_but5],
-                        queue=False,
+                        [exp_dir1, sr2, if_f0_3, version19, save_epoch10, total_epoch11, batch_size12, info3],
+                    )
+                    btn_tr_case_cpu.click(
+                        lambda: ("Andromeda_CPU", "40k", True, "v2", 25, 150, 2, "📋 โหลดเคส B (CPU/DirectML ประหยัดแรม 40k/v2/Batch=2/150 รอบ) เรียบร้อยครับ"),
+                        [],
+                        [exp_dir1, sr2, if_f0_3, version19, save_epoch10, total_epoch11, batch_size12, info3],
+                    )
+                    btn_tr_case_hq.click(
+                        lambda: ("DeltaVocal_48k", "48k", True, "v2", 50, 300, 8, "📋 โหลดเคส C (สตูดิโอ 48k/v2/Batch=8/300 รอบ) เรียบร้อยครับ"),
+                        [],
+                        [exp_dir1, sr2, if_f0_3, version19, save_epoch10, total_epoch11, batch_size12, info3],
                     )
 
-        with gr.TabItem(i18n("多说话人训练集辅助")):
-            helper_rows_state = gr.State(empty_multispeaker_rows())
-            helper_row_count = gr.State(2)
-            helper_page = gr.State(0)
-            gr.Markdown(
-                value=i18n(
-                    "为多说话人训练集建立清单。空行会被忽略；路径、说话人名称、说话人ID或重复次数填写不全的行会在提交时提示。"
-                )
-            )
-            with gr.Row():
-                helper_exp_name = gr.Textbox(
-                    label=i18n("输入实验名，例如：test")
-                )
-                helper_submit = gr.Button(i18n("提交训练集清单"), variant="primary")
-                helper_previous = gr.Button(i18n("上一页"))
-                helper_page_label = gr.Markdown(
-                    value=i18n("第%s/%s页，共%s行") % (1, 1, 2)
-                )
-                helper_next = gr.Button(i18n("下一页"))
-            with gr.Row():
-                helper_add = gr.Button(i18n("新增一行"))
-                helper_remove = gr.Button(i18n("删除末行"))
-            helper_row_outputs = []
-            helper_row_values = []
-            for helper_slot in range(MULTISPEAKER_PAGE_SIZE):
-                with gr.Row():
-                    helper_path = gr.Textbox(
-                        label=i18n("训练集子音频文件夹目录路径"),
-                        value="",
-                        visible=helper_slot < 2,
-                    )
-                    helper_speaker_name = gr.Textbox(
-                        label=i18n("说话人名称"),
-                        value="",
-                        visible=helper_slot < 2,
-                    )
-                    helper_speaker_id = gr.Number(
-                        label=i18n("说话人ID（0~109）"),
-                        value=helper_slot if helper_slot < 2 else None,
-                        precision=0,
-                        visible=helper_slot < 2,
-                    )
-                    helper_repeat = gr.Number(
-                        label=i18n("重复次数"),
-                        value=1 if helper_slot < 2 else None,
-                        precision=0,
-                        visible=helper_slot < 2,
-                    )
-                helper_row_outputs.extend(
-                    [
-                        helper_path,
-                        helper_speaker_name,
-                        helper_speaker_id,
-                        helper_repeat,
-                    ]
-                )
-                helper_row_values.extend(
-                    [helper_path, helper_speaker_name, helper_speaker_id, helper_repeat]
-                )
-            helper_status = gr.HTML(value="")
-            helper_event_inputs = [
-                helper_rows_state,
-                helper_row_count,
-                helper_page,
-            ] + helper_row_values
-            helper_event_outputs = [
-                helper_rows_state,
-                helper_row_count,
-                helper_page,
-                helper_page_label,
-            ] + helper_row_outputs
-            helper_add.click(
-                add_multispeaker_row,
-                helper_event_inputs,
-                helper_event_outputs,
-                queue=False,
-            )
-            helper_remove.click(
-                remove_multispeaker_row,
-                helper_event_inputs,
-                helper_event_outputs,
-                queue=False,
-            )
-            helper_previous.click(
-                previous_multispeaker_page,
-                helper_event_inputs,
-                helper_event_outputs,
-                queue=False,
-            )
-            helper_next.click(
-                next_multispeaker_page,
-                helper_event_inputs,
-                helper_event_outputs,
-                queue=False,
-            )
-            helper_submit.click(
-                submit_multispeaker_rows,
-                [helper_exp_name] + helper_event_inputs,
-                [helper_rows_state, helper_status],
-                api_name="multispeaker_manifest_submit",
-            )
-            exp_dir1.change(
-                sync_exp_name,
-                [exp_dir1, helper_exp_name],
-                [helper_exp_name],
-                queue=False,
-            )
-            helper_exp_name.change(
-                sync_exp_name,
-                [helper_exp_name, exp_dir1],
-                [exp_dir1],
-                queue=False,
-            )
-
-        with gr.TabItem(i18n("ckpt处理")):
+        with gr.TabItem("การจัดการจุดตรวจสอบ RVC (CKPT Processing)"):
             with gr.Group():
-                gr.Markdown(value=i18n("模型融合, 可用于测试音色融合"))
+                gr.Markdown("การผสานโมเดล RVC (Model Fusion/Merging)")
                 with gr.Row():
-                    ckpt_a = gr.Textbox(
-                        label=i18n("A模型路径"), value="", interactive=True
-                    )
-                    ckpt_b = gr.Textbox(
-                        label=i18n("B模型路径"), value="", interactive=True
-                    )
+                    ckpt_a = gr.Textbox(label="เส้นทางโมเดล A (Model A Path)", value="", interactive=True)
+                    ckpt_b = gr.Textbox(label="เส้นทางโมเดล B (Model B Path)", value="", interactive=True)
                     alpha_a = gr.Slider(
-                        minimum=0,
-                        maximum=1,
-                        label=i18n("A模型权重"),
-                        value=0.5,
-                        interactive=True,
+                        minimum=0, maximum=1, label="น้ำหนักโมเดล A (Model A Weight)", value=0.5, interactive=True
                     )
                 with gr.Row():
                     sr_ = gr.Radio(
-                        label=i18n("目标采样率"),
-                        choices=["40k", "48k"],
-                        value="40k",
-                        interactive=True,
+                        label="อัตราสุ่มตัวอย่าง (Target Sample Rate)", choices=["40k", "48k"], value="40k", interactive=True
                     )
                     if_f0_ = gr.Radio(
-                        label=i18n("模型是否带音高指导"),
-                        choices=[i18n("是"), i18n("否")],
-                        value=i18n("是"),
-                        interactive=True,
+                        label="มีระดับเสียงนำทางหรือไม่? (Pitch Guidance?)", choices=["Yes", "No"], value="Yes", interactive=True
                     )
-                    info__ = gr.Textbox(
-                        label=i18n("要置入的模型信息"),
-                        value="",
-                        max_lines=8,
-                        interactive=True,
-                    )
-                    name_to_save0 = gr.Textbox(
-                        label=i18n("保存的模型名不带后缀"),
-                        value="",
-                        max_lines=1,
-                        interactive=True,
-                    )
+                    info__ = gr.Textbox(label="ข้อมูลโมเดล (Model Info)", value="", max_lines=8, interactive=True)
+                    name_to_save0 = gr.Textbox(label="ชื่อบันทึกไฟล์ (Save Name)", value="", max_lines=1, interactive=True)
                     version_2 = gr.Radio(
-                        label=i18n("模型版本型号"),
-                        choices=["v1", "v2"],
-                        value="v1",
-                        interactive=True,
+                        label="เวอร์ชันโมเดล (Model Version)", choices=["v1", "v2"], value="v2", interactive=True
                     )
                 with gr.Row():
-                    but6 = gr.Button(i18n("融合"), variant="primary")
-                    info4 = gr.Textbox(label=i18n("输出信息"), value="", max_lines=8)
+                    but6 = gr.Button("🔗 ผสานโมเดล (Merge Models)", variant="primary")
+                    info4 = gr.Textbox(label="สถานะการทำงาน (Operation Log)", value="", max_lines=8)
                 but6.click(
-                    merge,
-                    [
-                        ckpt_a,
-                        ckpt_b,
-                        alpha_a,
-                        sr_,
-                        if_f0_,
-                        info__,
-                        name_to_save0,
-                        version_2,
-                    ],
+                    lambda a, b, al, sr_v, f0_v, inf, nm, ver: merge(
+                        _sanitize_path(a), _sanitize_path(b), al, sr_v, f0_v, inf, nm, ver
+                    ),
+                    [ckpt_a, ckpt_b, alpha_a, sr_, if_f0_, info__, name_to_save0, version_2],
                     info4,
                     api_name="ckpt_merge",
-                )  # def merge(path1,path2,alpha1,sr,f0,info):
-            with gr.Group():
-                gr.Markdown(
-                    value=i18n("修改模型信息(仅支持weights文件夹下提取的小模型文件)")
                 )
+
+            with gr.Group():
+                gr.Markdown("แก้ไขข้อมูลโมเดล RVC (Modify Model Information)")
                 with gr.Row():
-                    ckpt_path0 = gr.Textbox(
-                        label=i18n("模型路径"), value="", interactive=True
-                    )
+                    ckpt_path0 = gr.Textbox(label="เส้นทางไฟล์โมเดล (Model Path)", value="", interactive=True)
                     info_ = gr.Textbox(
-                        label=i18n("要改的模型信息"),
-                        value="",
-                        max_lines=8,
-                        interactive=True,
+                        label="ข้อมูลที่ต้องการปรับปรุง (Info to modify)", value="", max_lines=8, interactive=True
                     )
                     name_to_save1 = gr.Textbox(
-                        label=i18n("保存的文件名, 默认空为和源文件同名"),
-                        value="",
-                        max_lines=8,
-                        interactive=True,
+                        label="ชื่อไฟล์ใหม่ (New File Name)", value="", max_lines=8, interactive=True
                     )
                 with gr.Row():
-                    but7 = gr.Button(i18n("修改"), variant="primary")
-                    info5 = gr.Textbox(label=i18n("输出信息"), value="", max_lines=8)
+                    but7 = gr.Button("💾 บันทึกการแก้ไข (Modify & Save)", variant="primary")
+                    info5 = gr.Textbox(label="สถานะ (Status)", value="", max_lines=8)
                 but7.click(
-                    change_info,
+                    lambda p, inf, nm: change_info(_sanitize_path(p), inf, nm),
                     [ckpt_path0, info_, name_to_save1],
                     info5,
                     api_name="ckpt_modify",
                 )
+
             with gr.Group():
-                gr.Markdown(
-                    value=i18n("查看模型信息(仅支持weights文件夹下提取的小模型文件)")
-                )
+                gr.Markdown("ตรวจสอบข้อมูลโมเดล RVC (View Model Information)")
                 with gr.Row():
-                    ckpt_path1 = gr.Textbox(
-                        label=i18n("模型路径"), value="", interactive=True
-                    )
-                    but8 = gr.Button(i18n("查看"), variant="primary")
-                    info6 = gr.Textbox(label=i18n("输出信息"), value="", max_lines=8)
-                but8.click(show_info, [ckpt_path1], info6, api_name="ckpt_show")
+                    ckpt_path1 = gr.Textbox(label="เส้นทางไฟล์โมเดล (Model Path)", value="", interactive=True)
+                    but8 = gr.Button("🔎 ตรวจสอบ (Check Info)", variant="primary")
+                    info6 = gr.Textbox(label="รายละเอียด (Details)", value="", max_lines=8)
+                but8.click(
+                    lambda p: show_info(_sanitize_path(p)),
+                    [ckpt_path1],
+                    info6,
+                    api_name="ckpt_show",
+                )
+
             with gr.Group():
-                gr.Markdown(
-                    value=i18n(
-                        "模型提取(输入logs文件夹下大文件模型路径),适用于训一半不想训了模型没有自动提取保存小文件模型,或者想测试中间模型的情况"
-                    )
-                )
+                gr.Markdown("การดึงโมเดลย่อย RVC (Extract Small Model)")
                 with gr.Row():
-                    ckpt_path2 = gr.Textbox(
-                        label=i18n("模型路径"),
-                        value="E:\\codes\\py39\\logs\\mi-test_f0_48k\\G_23333.pth",
-                        interactive=True,
-                    )
-                    save_name = gr.Textbox(
-                        label=i18n("保存名"), value="", interactive=True
-                    )
+                    ckpt_path2 = gr.Textbox(label="เส้นทางโมเดลหลัก (Large Model Path)", value="", interactive=True)
+                    save_name = gr.Textbox(label="ชื่อบันทึกไฟล์ (Save Name)", value="", interactive=True)
                     sr__ = gr.Radio(
-                        label=i18n("目标采样率"),
-                        choices=["32k", "40k", "48k"],
-                        value="40k",
-                        interactive=True,
+                        label="อัตราสุ่มตัวอย่าง (Sample Rate)", choices=["32k", "40k", "48k"], value="40k", interactive=True
                     )
                     if_f0__ = gr.Radio(
-                        label=i18n("模型是否带音高指导,1是0否"),
-                        choices=["1", "0"],
-                        value="1",
-                        interactive=True,
+                        label="ชี้นำระดับเสียง? (Pitch Guidance?)", choices=["1", "0"], value="1", interactive=True
                     )
                     version_1 = gr.Radio(
-                        label=i18n("模型版本型号"),
-                        choices=["v1", "v2"],
-                        value="v2",
-                        interactive=True,
+                        label="เวอร์ชัน (Version)", choices=["v1", "v2"], value="v2", interactive=True
                     )
-                    info___ = gr.Textbox(
-                        label=i18n("要置入的模型信息"),
-                        value="",
-                        max_lines=8,
-                        interactive=True,
-                    )
-                    but9 = gr.Button(i18n("提取"), variant="primary")
-                    info7 = gr.Textbox(label=i18n("输出信息"), value="", max_lines=8)
-                    ckpt_path2.change(
-                        change_info_, [ckpt_path2], [sr__, if_f0__, version_1]
-                    )
+                    info___ = gr.Textbox(label="ข้อมูลโมเดล (Model Info)", value="", max_lines=8, interactive=True)
+                    but9 = gr.Button("📥 ดึงโมเดล (Extract)", variant="primary")
+                    info7 = gr.Textbox(label="สถานะ (Status)", value="", max_lines=8)
+                    ckpt_path2.change(change_info_, [ckpt_path2], [sr__, if_f0__, version_1])
                 but9.click(
-                    extract_small_model,
+                    lambda p, nm, sr_v, f0_v, inf, ver: extract_small_model(
+                        _sanitize_path(p), nm, sr_v, f0_v, inf, ver
+                    ),
                     [ckpt_path2, save_name, sr__, if_f0__, info___, version_1],
                     info7,
                     api_name="ckpt_extract",
                 )
 
-        tab_faq = i18n("常见问题解答")
-        with gr.TabItem(tab_faq):
+        with gr.TabItem("ส่งออก ONNX สำหรับ RVC (ONNX Export)"):
+            gr.Markdown("## การแปลงโมเดล RVC เป็นไฟล์ ONNX")
+            gr.Markdown("แปลงไฟล์โมเดล `.pth` ของ RVC เป็น `.onnx` เพื่อนำไปใช้งานภายนอกได้ทันที")
+            with gr.Row():
+                ckpt_dir = gr.Textbox(label="1. เส้นทางโมเดล RVC (.pth)", value="", interactive=True)
+            with gr.Row():
+                onnx_dir = gr.Textbox(label="2. พาทส่งออกไฟล์ (.onnx)", value="", interactive=True)
+            with gr.Row():
+                infoOnnx = gr.Label(label="สถานะ (Status)")
+            with gr.Row():
+                butOnnx = gr.Button("🚀 เริ่มส่งออกโมเดล ONNX (Export Model)", variant="primary")
+            butOnnx.click(export_onnx, [ckpt_dir, onnx_dir], infoOnnx, api_name="export_onnx")
+
+    # กู้คืนข้อมูลที่กรอกชุดล่าสุด + ดึงสถานะงานพื้นหลังทั้งหมดอัตโนมัติเมื่อเปิดหน้าเว็บใหม่
+    def _restore_session_and_jobs():
+        single_job = job_mgr.get_job("single_render")
+        single_res = single_job.get("result") if single_job else None
+        single_audio = single_res[1] if isinstance(single_res, tuple) and len(single_res) == 2 else None
+        return (
+            job_mgr.list_active_jobs_summary(),
+            session_mgr.get_value("input_audio0", ""),
+            job_mgr.get_status_text("single_render"),
+            single_audio,
+            session_mgr.get_value("dir_input", ""),
+            session_mgr.get_value("opt_input", os.path.join(now_dir, "opt_rvc")),
+            job_mgr.get_status_text("batch_render"),
+            session_mgr.get_value("ou_vb_name", "DELTA_OpenUtau_VB"),
+            session_mgr.get_value("ou_source_dir", resolve_vb_source_dir(now_dir)),
+            session_mgr.get_value("ou_render_dir", os.path.join(now_dir, "opt", "OpenUtau_Rendered_Audio")),
+            session_mgr.get_value("ou_vb_out_dir", os.path.join(now_dir, "UTAU_Export")),
+            job_mgr.get_status_text("openutau_vb"),
+            job_mgr.get_status_text("uvr"),
+            session_mgr.get_value("exp_dir1", "RVC_Model"),
+            session_mgr.get_value("trainset_dir4", os.path.join(now_dir, "dataset")),
+            job_mgr.get_status_text("train_preprocess"),
+            job_mgr.get_status_text("train_feature"),
+            job_mgr.get_status_text("train"),
+        )
+
+    app.load(
+        _restore_session_and_jobs,
+        inputs=[],
+        outputs=[
+            global_job_bar,
+            input_audio0,
+            vc_output1,
+            vc_output2,
+            dir_input,
+            opt_input,
+            vc_output3,
+            ou_vb_name,
+            ou_source_dir,
+            ou_render_dir,
+            ou_vb_out_dir,
+            ou_status_box,
+            vc_output4,
+            exp_dir1,
+            trainset_dir4,
+            info1,
+            info2,
+            info3,
+        ],
+        queue=False,
+    )
+
+    try:
+        queued_app = app.queue(default_concurrency_limit=8, max_size=64)
+    except TypeError:
+        try:
+            queued_app = app.queue(concurrency_count=8, max_size=64)
+        except TypeError:
             try:
-                if tab_faq == "常见问题解答":
-                    info = read_text("docs/cn/faq.md")
-                else:
-                    info = read_text("docs/en/faq_en.md")
-                gr.Markdown(value=info)
-            except Exception:
-                gr.Markdown(traceback.format_exc())
+                queued_app = app.queue(max_size=64)
+            except TypeError:
+                queued_app = app.queue()
+
+    target_port = _find_available_port(int(getattr(config, "listen_port", 9378) or 9378))
+    logger.info(f"[INF] Launching RVC WebUI v4.8 on port {target_port}...")
 
     if config.iscolab:
-        app.queue(concurrency_count=511, max_size=1022).launch(share=True)
+        queued_app.launch(share=True)
     else:
-        launch_webui_with_port_fallback(app, config)
+        preferred_host = os.getenv("RVC_SERVER_NAME", "127.0.0.1")
+        try:
+            queued_app.launch(
+                server_name=preferred_host,
+                inbrowser=not config.noautoopen,
+                server_port=target_port,
+                quiet=True,
+            )
+        except ValueError as e:
+            if "localhost is not accessible" in str(e) and preferred_host != "127.0.0.1":
+                logger.warning(f"[WRN] {preferred_host} localhost check failed, retrying launch with 127.0.0.1...")
+                queued_app.launch(
+                    server_name="127.0.0.1",
+                    inbrowser=not config.noautoopen,
+                    server_port=target_port,
+                    quiet=True,
+                )
+            else:
+                raise e
