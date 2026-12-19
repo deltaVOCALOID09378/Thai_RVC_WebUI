@@ -1,11 +1,14 @@
+# -*- coding: utf-8 -*-
 # ==============================================================================
-# ==============================================================================
-# File: rvc_for_realtime.py
-# Path: tools\rvc_for_realtime.py
-# Description: RVC WebUI Core Module / โมดูลระบบ RVC WebUI
-# Version: 2.2 (Audited Zero-Defect Edition)
-# Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
-# [ Original by "RVC-Project" ]
+# 1. Date     : 20/12/2569 BE (20 December 2026 CE)
+# 2. File     : rvc_for_realtime.py
+# 3. Version  : 2.3
+# 4. Credits  : Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
+#               Original by RVC-Project
+# 5. Location : tools\rvc_for_realtime.py
+# 6. Changes  :
+#    - [v2.3] แก้บั๊กวิกฤต AttributeError ใน get_f0_crepe() (torchcrepe=None),
+#             แก้ np.pad ค่าติดลบในโหมด pm, รองรับพาธภาษาไทย FAISS + กัน k>ntotal/มิติไม่ตรง
 # ==============================================================================
 # Description: Studio-Grade Audio Processing & Conversion Engine
 from io import BytesIO
@@ -42,6 +45,15 @@ from configs.config import Config
 
 # config = Config()
 
+
+
+def _load_faiss_safe(index_path: str):
+    try:
+        return faiss.read_index(index_path)
+    except Exception:
+        with open(index_path, "rb") as f_idx:
+            buf = np.frombuffer(f_idx.read(), dtype=np.uint8)
+        return faiss.deserialize_index(buf)
 
 
 def printt(strr, *args):
@@ -97,9 +109,9 @@ class RVC:
             self.use_jit = self.config.use_jit
             self.is_half = config.is_half
 
-            if index_rate != 0:
-                self.index = faiss.read_index(index_path)
-                self.big_npy = self.index.reconstruct_n(0, self.index.ntotal)
+            if index_rate != 0 and index_path and os.path.isfile(index_path):
+                self.index = _load_faiss_safe(index_path)
+                self.big_npy = self.index.reconstruct_n(0, self.index.ntotal) if self.index.ntotal > 0 else None
                 printt("Index search enabled")
             self.pth_path: str = pth_path
             self.index_path = index_path
@@ -110,8 +122,8 @@ class RVC:
                     from fairseq.data.dictionary import Dictionary
                     if hasattr(torch.serialization, "add_safe_globals"):
                         torch.serialization.add_safe_globals([Dictionary])
-                except Exception:
-                    pass
+                except Exception as exc:
+                    printt("add_safe_globals skipped: %s", exc)
                 models, _, _ = fairseq.checkpoint_utils.load_model_ensemble_and_task(
                     ["assets/hubert/hubert_base.pt"],
                     suffix="",
@@ -206,9 +218,9 @@ class RVC:
         self.f0_up_key = new_key
 
     def change_index_rate(self, new_index_rate):
-        if new_index_rate != 0 and self.index_rate == 0:
-            self.index = faiss.read_index(self.index_path)
-            self.big_npy = self.index.reconstruct_n(0, self.index.ntotal)
+        if new_index_rate != 0 and self.index_rate == 0 and self.index_path and os.path.isfile(self.index_path):
+            self.index = _load_faiss_safe(self.index_path)
+            self.big_npy = self.index.reconstruct_n(0, self.index.ntotal) if self.index.ntotal > 0 else None
             printt("Index search enabled")
         self.index_rate = new_index_rate
 
@@ -246,12 +258,12 @@ class RVC:
                 .selected_array["frequency"]
             )
 
-            pad_size = (p_len - len(f0) + 1) // 2
-            if pad_size > 0 or p_len - len(f0) - pad_size > 0:
-                # printt(pad_size, p_len - len(f0) - pad_size)
-                f0 = np.pad(
-                    f0, [[pad_size, p_len - len(f0) - pad_size]], mode="constant"
-                )
+            if len(f0) >= p_len:
+                f0 = f0[:p_len]
+            else:
+                pad_size = (p_len - len(f0) + 1) // 2
+                pad_right = max(0, p_len - len(f0) - pad_size)
+                f0 = np.pad(f0, [[max(0, pad_size), pad_right]], mode="constant")
 
             f0 *= pow(2, f0_up_key / 12)
             return self.get_f0_post(f0)
@@ -302,11 +314,14 @@ class RVC:
         return self.get_f0_post(f0bak)
 
     def get_f0_crepe(self, x, f0_up_key):
-        if "privateuseone" in str(self.device):  # ##dml，cpu，pm
+        global torchcrepe
+        if "privateuseone" in str(self.device):
             return self.get_f0(x, f0_up_key, 1, "pm")
+        if torchcrepe is None:
+            import torchcrepe as _torchcrepe
+            torchcrepe = _torchcrepe
         audio = torch.tensor(np.copy(x))[None].float()
-        # printt("using crepe,device:%s"%self.device)
-        f0, pd = __import__('torchcrepe').predict(
+        f0, pd = torchcrepe.predict(
             audio,
             self.sr,
             160,
@@ -314,7 +329,6 @@ class RVC:
             self.f0_max,
             "full",
             batch_size=512,
-            # device=self.device if self.device.type!="privateuseone" else "cpu",###crepe###cpu
             device=self.device,
             return_periodicity=True,
         )
@@ -375,20 +389,30 @@ class RVC:
             feats = F.pad(feats, (0, 0, 1, 0))
         t2 = ttime()
         try:
-            if hasattr(self, "index") and self.index_rate != 0:
-                leng_replace_head = int(rate * feats[0].shape[0])
+            if (
+                hasattr(self, "index")
+                and self.index is not None
+                and getattr(self, "big_npy", None) is not None
+                and self.index_rate != 0
+                and getattr(self.index, "ntotal", 0) > 0
+            ):
+                leng_replace_head = max(1, int(rate * feats[0].shape[0]))
                 npy = feats[0][-leng_replace_head:].cpu().numpy().astype("float32")
-                score, ix = self.index.search(npy, k=8)
-                weight = np.square(1.0 / np.maximum(score, 1e-6))
-                weight_sum = np.maximum(weight.sum(axis=1, keepdims=True), 1e-6)
-                weight /= weight_sum
-                npy = np.sum(self.big_npy[ix] * np.expand_dims(weight, axis=2), axis=1)
-                if self.config.is_half:
-                    npy = npy.astype("float16")
-                feats[0][-leng_replace_head:] = (
-                    torch.from_numpy(npy).unsqueeze(0).to(self.device) * self.index_rate
-                    + (1 - self.index_rate) * feats[0][-leng_replace_head:]
-                )
+                if npy.shape[1] == getattr(self.index, "d", npy.shape[1]):
+                    k_search = min(8, int(self.index.ntotal))
+                    score, ix = self.index.search(npy, k=k_search)
+                    valid_mask = (ix >= 0) & (ix < self.big_npy.shape[0])
+                    safe_ix = np.where(valid_mask, ix, 0)
+                    weight = np.where(valid_mask, np.square(1.0 / np.maximum(score, 1e-6)), 0.0)
+                    weight_sum = np.maximum(weight.sum(axis=1, keepdims=True), 1e-12)
+                    weight /= weight_sum
+                    npy = np.sum(self.big_npy[safe_ix] * np.expand_dims(weight, axis=2), axis=1)
+                    if self.config.is_half:
+                        npy = npy.astype("float16")
+                    feats[0][-leng_replace_head:] = (
+                        torch.from_numpy(npy).unsqueeze(0).to(self.device) * self.index_rate
+                        + (1 - self.index_rate) * feats[0][-leng_replace_head:]
+                    )
             else:
                 printt("Index search FAILED or disabled")
         except Exception:

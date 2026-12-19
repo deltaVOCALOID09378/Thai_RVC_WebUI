@@ -1,7 +1,7 @@
 # My_Mapping — แผนที่โครงสร้างโปรเจกต์
 
 - **โปรเจกต์:** Thai_RVC_WebUI (My Computer (2)\Thai_RVC_WebUI)
-- **อัปเดตล่าสุด:** 20-12-2026 เวลา 04:14 น.
+- **อัปเดตล่าสุด:** 20-12-2026 เวลา 05:07 น.
 - **อ้างอิงแบบแผนจาก:** AGENTS.md (v6.0), About-Project.md (v7.0), SPARK_THAI_RVC_BLUEPRINT.md (v3.4.0)
 - **ไฟล์ในขอบเขตชุดอัปเดต:** 24 ไฟล์ | สแกนครบ 24/24 (100%) | ยกเว้น 6 พื้นที่พิเศษ (ดูหัวข้อ 5)
 
@@ -51,12 +51,12 @@ Thai_RVC_WebUI/                         # [Active Sync] Google Drive > My Comput
 | `.gitignore` | Config | กรองไฟล์ขยะ แคช ไบนารี และความลับ | v2.7.0 | — | Git / GitHub | Active |
 | `Start-The-Program.bat` | Batch | ตัวเปิดโปรแกรมหลัก Isolated Runtime | v3.0 | `runtime\python.exe`, `Program.py` | ผู้ใช้งาน | Active |
 | `Sync_Project_From_Drive.bat` | Batch | ซิงค์โปรเจกต์จาก `My Computer (2)` | v1.2 | `runtime\python.exe` | ผู้ใช้งาน | Active |
-| `Update_From_Drive.bat` | Batch | ดึงอัปเดตไฟล์หลักจาก Google Drive | v1.3.0 | `runtime\python.exe`, Google Drive | ผู้ใช้งาน | Active |
+| `Update_From_Drive.bat` | Batch | ดึงอัปเดตไฟล์หลักจาก Google Drive | v1.4.0 | `runtime\python.exe`, Google Drive | ผู้ใช้งาน | Active |
 | `run_thai_finetune.bat` | Batch | ตัวเรียกไปป์ไลน์ Fine-Tune ภาษาไทย | v1.1 | `runtime\python.exe`, `run_thai_finetune.py` | ผู้ใช้งาน | Active |
 | `run_thai_finetune.py` | Python | ไปป์ไลน์ Preprocess -> Train -> Index | v1.3 | `preprocess.py`, `train.py`, `extract_*` | `run_thai_finetune.bat` | Active |
 | `utils.py` | Python | Log, Hardware Guard & Exception Handler | v3.4 | `configs/config.py` | `Program.py`, `infer-web.py` | Active |
 | `infer/modules/train/train.py` | Python | ลูปฝึกสอน RVC หลัก + Pretrain Guard | v3.3 | `rvc_train_utils.py`, `infer/lib/train/*` | `Program.py`, `run_thai_finetune.py` | Active |
-| `infer/modules/train/rvc_train_utils.py` | Python | Checkpoint & Smart Pretrain Loader | v2.0 | `torch` | `train.py` | Active |
+| `infer/modules/train/rvc_train_utils.py` | Python | Checkpoint, Smart Pretrain & Auto-Rebuild Filelist | v2.1 | `torch` | `train.py` | Active |
 | `infer/modules/train/preprocess.py` | Python | แบ่งช่วงและทำความสะอาดเสียง WAV | v3.3 | `scipy`, `librosa`, `infer/lib/audio.py` | `Program.py`, `run_thai_finetune.py` | Active |
 | `infer/modules/train/extract_feature_print.py` | Python | สกัดเวกเตอร์ HuBERT/ContentVec | v3.0 | `fairseq` / `transformers`, `torch` | `Program.py`, `run_thai_finetune.py` | Active |
 | `infer/modules/train/extract/extract_f0_print.py` | Python | สกัด Pitch F0 (PM/Harvest/Dio/RMVPE) | v2.7 | `pyworld`, `parselmouth` | `Program.py`, `run_thai_finetune.py` | Active |
@@ -67,7 +67,7 @@ Thai_RVC_WebUI/                         # [Active Sync] Google Drive > My Comput
 | `infer/lib/train/losses.py` | Python | Generator/Discriminator/KL Losses | v1.4 | `torch` | `train.py` | Active |
 | `infer/lib/train/mel_processing.py` | Python | STFT & Mel-Spectrogram Pipeline | v1.4 | `torch`, `librosa` | `train.py`, `data_utils.py` | Active |
 | `infer/lib/train/process_ckpt.py` | Python | ส่งออกและบีบอัดไฟล์โมเดล `.pth` | v1.5 | `torch` | `train.py`, `Program.py` | Active |
-| `history/20-12-2026_04-14.น.md` | Markdown | บันทึกประวัติปิดงานรอบล่าสุด | v1.0 | — | `Handoff.md` | Active |
+| `history/20-12-2026_05-07.น.md` | Markdown | บันทึกประวัติปิดงานรอบล่าสุด | v1.0 | — | `Handoff.md` | Active |
 
 ## 3. จุดเริ่มต้นและเส้นทางการทำงานหลัก (Entry Points & Main Flows)
 - **เปิดใช้งาน WebUI:** `Start-The-Program.bat` -> `runtime\python.exe` -> `Program.py` (Port 9378) -> `utils.py`
@@ -98,3 +98,24 @@ Thai_RVC_WebUI/                         # [Active Sync] Google Drive > My Comput
 
 ## 7. หมายเหตุจากผู้ใช้ (Manual Notes — ห้ามลบ)
 - โฟลเดอร์ `My Computer (2)` มีโฟลเดอร์ `Thai_RVC_WebUI` ว่างเปล่าซ้ำอยู่อีก 1 โฟลเดอร์ สามารถลบออกได้เพื่อป้องกัน Google Drive for Desktop สับสน
+## อัปเดตแผนที่ไฟล์ระบบเรนเดอร์ (20/12/2569 BE — v1.2)
+| พาธในโปรเจกต์ | เวอร์ชัน | บทบาทหลักในไปป์ไลน์เรนเดอร์ | สถานะ |
+|---|---:|---|---|
+| `Program.py` | v5.3 | WebUI, `vc_single_safe`, `batch_render_tracker`, `start_batch_render_background` | Audited & Synced |
+| `infer/modules/vc/modules.py` | v2.1 | คลาส `VC` (`get_vc`, `vc_single`, `vc_multi`, Smart Batch Resume) | Audited & Synced |
+| `infer/modules/vc/pipeline.py` | v2.9 | `Pipeline` (F0 Extraction, FAISS Index, HuBERT, `net_g.infer`, RMS & Polish) | Audited & Synced |
+| `infer/modules/vc/utils.py` | v1.9 | `get_index_path_from_model`, `load_hubert` | Audited & Synced |
+| `infer/lib/audio.py` | v1.8 | `load_audio`, `audio2`, `wav2` (PyAV 11+ & FFmpeg fallback) | Audited & Synced |
+| `infer/lib/studio_audio_clean.py` | v1.3 | `clean_vocal_studio`, `studio_vocal_polish` (DSP สตูดิโอ) | Audited & Synced |
+
+## อัปเดตแผนที่ไฟล์รอบตรวจสอบทั้งโปรเจกต์ (20-12-2026 เวลา 06:15 น. — v1.3)
+| พาธในโปรเจกต์ | เวอร์ชัน | หน้าที่หลัก | สถานะ |
+|---|---:|---|---|
+| `infer/modules/uvr5/modules.py` | v1.9 | แยกเสียงร้อง/ดนตรี UVR5 & MDXNet Dereverb | Audited & Synced |
+| `tools/rvc_for_realtime.py` | v2.3 | เอนจินแปลงเสียงเรียลไทม์ (Real-Time VC) | Audited & Synced |
+| `tools/export_onnx.py` | v2.3 | ส่งออกโมเดล `.pth` (v1/v2) เป็น `.onnx` | Audited & Synced |
+| `tools/infer_cli.py` | v1.2 | แปลงเสียงเดี่ยวผ่าน Command Line | Audited & Synced |
+| `tools/infer_batch_rvc.py` | v1.2 | แปลงเสียงแบบชุดผ่าน Command Line | Audited & Synced |
+| `DiffSinger/autoclean.py` | — | ทำความสะอาดเสียงอัตโนมัติสำหรับ DiffSinger | Audited & Synced |
+| `Update_From_Drive.bat` | v1.6.0 | สคริปต์ดึงอัปเดตทุกไฟล์จาก Google Drive (0 dead IDs) | Audited & Synced |
+

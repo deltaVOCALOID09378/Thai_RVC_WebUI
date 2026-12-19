@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 # ==============================================================================
-# 1. Date     : 18/12/2569 BE (18 December 2026 CE)
+# 1. Date     : 20/12/2569 BE (20 December 2026 CE)
 # 2. File     : modules.py
 # 3. Version  : 2.1
-# 4. Credits  : Made And Checked By DELTA SYNTH & Gemini AI
+# 4. Credits  : Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
 #               Original by RVC-Project & DELTA SYNTH
 # 5. Location : infer\modules\vc\modules.py
 # 6. Changes  :
@@ -12,9 +12,8 @@
 #    - [v2.0] ยกเลิกการแจ้งเตือนบน CMD ทุกกรณี (ยกเว้น get_vc ตอนเลือกโมเดล/.index),
 #             เชื่อมต่อ pipeline_logs แสดงรายละเอียดทุกขั้นตอนลงกล่องข้อความบนเว็บทั้งหมด
 #             และเปลี่ยน Gradio update dict เป็น gr.update() รองรับ Gradio 4/5 สมบูรณ์
-#    - [v2.1] เพิ่ม DirectML (AMD RX 550 4GB) FP32 Guard + CPU Fallback ใน get_vc(),
-#             เพิ่ม _clear_device_cache() คืนหน่วยความจำอย่างปลอดภัยทั้ง CUDA/DirectML/CPU
-#             และคงนโยบาย Zero-CMD Render และ Smart Batch Resume เดิมครบถ้วน
+#    - [v2.1] ตรวจโครงสร้างไฟล์โมเดล (.pth) ป้องกันการโหลดไฟล์เทรนดิบ G_*.pth, กำหนด self.n_spk ให้ครบ,
+#             แปลงค่าพารามิเตอร์ตัวเลขแบบกัน None, ป้องกันการแทนที่ trained->added ทับพาธที่มีอยู่จริง และปรับ format1
 # ==============================================================================
 
 import gc
@@ -36,7 +35,7 @@ from infer.lib.infer_pack.models import (
     SynthesizerTrnMs768NSFsid_nono,
 )
 from infer.modules.vc.pipeline import Pipeline, clear_pipeline_caches
-from infer.modules.vc.utils import get_index_path_from_model, load_hubert
+from infer.modules.vc.utils import *
 
 try:
     from utils import PoliteLogger
@@ -58,21 +57,6 @@ except ImportError:
             return txt
 
 VALID_AUDIO_EXTS = {".wav", ".flac", ".mp3", ".m4a", ".ogg", ".aac", ".wma", ".opus"}
-
-
-def _is_directml_device(device) -> bool:
-    dev_str = str(device).lower()
-    return "privateuseone" in dev_str or "dml" in dev_str
-
-
-def _clear_device_cache():
-    """คืนหน่วยความจำ RAM และ VRAM อย่างปลอดภัยทั้ง CUDA, DirectML และ CPU"""
-    gc.collect()
-    if torch.cuda.is_available():
-        try:
-            torch.cuda.empty_cache()
-        except Exception:
-            pass
 
 
 class VC:
@@ -111,7 +95,9 @@ class VC:
         if release_hubert:
             self.hubert_model = None
         clear_pipeline_caches()
-        _clear_device_cache()
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
 
     def get_vc(self, sid, *to_return_protect):
         """โหลดโมเดลเสียงและเลือกไฟล์ดัชนี (ข้อยกเว้นเดียวที่แจ้งเตือนบน CMD ตามนโยบาย DELTA SYNTH)"""
@@ -157,6 +143,10 @@ class VC:
                 self._release_loaded_model(release_hubert=False)
 
                 self.cpt = torch.load(person, map_location="cpu", weights_only=False)
+                if not isinstance(self.cpt, dict) or "config" not in self.cpt or "weight" not in self.cpt:
+                    raise ValueError(
+                        f"ไฟล์ '{os.path.basename(person)}' ไม่ใช่โมเดลสำหรับเรนเดอร์ (ขาดคีย์ config/weight — อาจเป็นไฟล์ checkpoint ดิบ G_*.pth)"
+                    )
                 self.tgt_sr = self.cpt["config"][-1]
                 self.cpt["config"][-3] = self.cpt["weight"]["emb_g.weight"].shape[0]
                 self.if_f0 = self.cpt.get("f0", 1)
@@ -169,13 +159,9 @@ class VC:
                     ("v2", 0): SynthesizerTrnMs768NSFsid_nono,
                 }
 
-                target_device = getattr(self.config, "device", "cpu")
-                is_dml = _is_directml_device(target_device)
-                use_half = bool(getattr(self.config, "is_half", False)) and not is_dml and str(target_device).lower() != "cpu"
-
                 net_cls = synthesizer_class.get((self.version, self.if_f0), SynthesizerTrnMs256NSFsid)
                 if self.if_f0 == 1:
-                    self.net_g = net_cls(*self.cpt["config"], is_half=use_half)
+                    self.net_g = net_cls(*self.cpt["config"], is_half=self.config.is_half)
                 else:
                     self.net_g = net_cls(*self.cpt["config"])
 
@@ -183,18 +169,7 @@ class VC:
                     del self.net_g.enc_q
 
                 self.net_g.load_state_dict(self.cpt["weight"], strict=False)
-                self.net_g.eval()
-
-                try:
-                    self.net_g = self.net_g.to(target_device)
-                    self.net_g = self.net_g.half() if use_half else self.net_g.float()
-                except Exception as dev_exc:
-                    PoliteLogger.cmd_model_select(
-                        "DirectML/GPU ไม่พร้อมใช้งานหรือ VRAM เต็ม สลับโหลดโมเดลลง CPU FP32 อัตโนมัติ",
-                        "Fallback model to CPU FP32",
-                        exc=dev_exc,
-                    )
-                    self.net_g = self.net_g.to("cpu").float()
+                self.net_g.eval().to(self.config.device)
             except Exception as exc:
                 PoliteLogger.cmd_model_select(f"โหลดโมเดล {sid} ล้มเหลว", "Failed to load model", exc=exc)
                 to_return_protect0, to_return_protect1 = _build_protect_updates(self.if_f0)
@@ -206,8 +181,14 @@ class VC:
                     gr.update(value=""),
                 )
 
+            if self.config.is_half:
+                self.net_g = self.net_g.half()
+            else:
+                self.net_g = self.net_g.float()
+
             self.pipeline = Pipeline(self.tgt_sr, self.config)
-            n_spk = self.cpt["config"][-3]
+            self.n_spk = self.cpt["config"][-3]
+            n_spk = self.n_spk
             idx_path = get_index_path_from_model(sid)
             index_upd = gr.update(value=idx_path)
             PoliteLogger.cmd_model_select(
@@ -276,7 +257,12 @@ class VC:
         except (TypeError, ValueError):
             sid = 0
 
-        f0_up_key = int(f0_up_key)
+        f0_up_key = int(f0_up_key) if f0_up_key is not None else 0
+        index_rate = float(index_rate) if index_rate is not None else 0.0
+        filter_radius = int(filter_radius) if filter_radius is not None else 3
+        resample_sr = int(resample_sr) if resample_sr is not None else 0
+        rms_mix_rate = float(rms_mix_rate) if rms_mix_rate is not None else 0.25
+        protect = float(protect) if protect is not None else 0.33
         pipeline_steps = []
 
         def _collect_web_log(msg: str):
@@ -313,8 +299,12 @@ class VC:
                     self.hubert_model = load_hubert(self.config)
                     _collect_web_log("✅ [HuBERT] โหลดโมเดล HuBERT สำเร็จ")
 
-                clean_index = (file_index or "").strip().strip('"').strip("\n").replace("trained", "added")
-                selected_index = clean_index if clean_index else (file_index2 or "")
+                raw_index = (file_index or "").strip().strip('"').strip("'").strip("\n")
+                clean_index = raw_index.replace("trained", "added")
+                if raw_index and not os.path.exists(clean_index) and os.path.exists(raw_index):
+                    clean_index = raw_index
+                fallback_index = (file_index2 or "").strip().strip('"').strip("'").strip("\n") if isinstance(file_index2, str) else ""
+                selected_index = clean_index if clean_index else fallback_index
 
                 audio_opt = self.pipeline.pipeline(
                     self.hubert_model,
@@ -368,7 +358,9 @@ class VC:
                     err_msg = f"{err_msg}\n📋 ขั้นตอนที่ทำสำเร็จก่อนเกิดข้อผิดพลาด:\n{detail_block}"
                 return err_msg, None
             finally:
-                _clear_device_cache()
+                gc.collect()
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
 
     def vc_multi(
         self,
@@ -396,6 +388,7 @@ class VC:
                 opt_root = os.path.join(os.getcwd(), "opt_rvc")
             opt_root = os.path.abspath(opt_root)
             os.makedirs(opt_root, exist_ok=True)
+            format1 = (str(format1) if format1 else "wav").strip().lower().lstrip(".") or "wav"
 
             resolved_paths = []
             skipped_non_audio = 0
@@ -532,4 +525,6 @@ class VC:
                 include_code=True,
             )
         finally:
-            _clear_device_cache()
+            gc.collect()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()

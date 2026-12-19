@@ -26,3 +26,22 @@
   - ไฟล์ `.bat` ทุกไฟล์ต้องเป็นภาษาอังกฤษ 100% (ASCII) + CRLF + UTF-8 without BOM
   - เมื่อเทรนโมเดล RVC ให้ตรวจสอบว่าเลือก Pretrained `v1` (256-dim) หรือ `v2` (768-dim) ตรงกับเวอร์ชันที่สกัดฟีเจอร์ และสกัด `.index` หลังขั้นตอน Feature Extraction (`3_feature*`) เสมอ
 - **บันทึกอ้างอิง:** `history/20-12-2026_04-14.น.md`
+
+## สถานะส่งต่องาน — 20-12-2026 เวลา 05:07 น.
+- **งานที่เสร็จในรอบนี้:** แก้ไขปัญหา `RuntimeError` กรณี `filelist.txt` มีเฉพาะไฟล์ mute 2 บรรทัด โดยเพิ่ม `_clean_stem()`, `__all__`, และระบบกู้คืน `filelist.txt` อัตโนมัติแบบ Atomic (`_try_rebuild_filelist_from_disk`) พร้อมข้อความวินิจฉัยจำนวนไฟล์รายโฟลเดอร์และแจ้งเตือน `v1`/`v2` ไม่ตรงกันใน `infer/modules/train/rvc_train_utils.py` (v2.1) และอัปเดต `Update_From_Drive.bat` (v1.4.0)
+- **สถานะระบบ:** พร้อมใช้งานเต็มรูปแบบ (ผ่าน Unit Test ครบทั้ง 3 กรณี)
+- **งานค้างหรือเรื่องที่ต้องตัดสินใจ:** วาง `rvc_train_utils.py` (v2.1) ลงใน `E:\Thai_RVC_WebUI\infer\modules\train\` หรือแตกแพ็กเกจ 24 ไฟล์ทับแล้วกดเทรนใหม่ หากยังแจ้งว่าโฟลเดอร์ใดมี 0 ไฟล์ ให้รันขั้นตอน Preprocess / F0 / Feature Extraction หรือเปลี่ยน Version `v1`/`v2` ให้ตรงตามที่ข้อความระบุ
+- **จุดที่ผู้รับช่วงต่อต้องระวัง:** ห้ามแตะ `runtime/` และต้องคงชื่อสเต็มผ่าน `_clean_stem()` เสมอ
+- **บันทึกอ้างอิง:** `history/20-12-2026_05-07.น.md`
+## อัปเดตล่าสุด — ตรวจสอบและแก้ไขระบบเรนเดอร์ (20/12/2569 BE 05:26 น.)
+- แก้ไขบั๊กวิกฤตเสียงแตกพร่า (Double-Scaling `* 32768`) ใน `infer/modules/vc/pipeline.py` v2.9 และแก้บั๊ก Batch Render ค้างหลังไฟล์ที่ 40 ใน `Program.py` v5.3 รวมถึง `modules.py` v2.1, `utils.py` v1.9, `audio.py` v1.8 และ `studio_audio_clean.py` v1.3
+- อัปโหลดไฟล์ต้นฉบับทั้งหมดขึ้น Google Drive (`My Computer (2) > Thai_RVC_WebUI`) และอัปเดต `Update_From_Drive.bat` v1.5.0 เรียบร้อยแล้ว
+- ขั้นตอนถัดไปบนเครื่องจริง: รัน `Update_From_Drive.bat` หรือแตกไฟล์ `.zip` ทับโฟลเดอร์โปรเจกต์ แล้วทดสอบเรนเดอร์เดี่ยวและเรนเดอร์ชุด (รวมถึงส่งออก `.mp3`/`.wav` และงานเกิน 40 ไฟล์) บน `runtime\python.exe`
+
+## สถานะส่งต่องาน — 20-12-2026 เวลา 06:15 น.
+- **งานที่เสร็จในรอบนี้:** ตรวจสอบไฟล์ทั้งโปรเจกต์ครบ 100% (43 ไฟล์ในขอบเขต) และแก้ไขบั๊กเพิ่มเติมอีก 6 ไฟล์ (`infer/modules/uvr5/modules.py` v1.9, `tools/rvc_for_realtime.py` v2.3, `tools/export_onnx.py` v2.3, `tools/infer_cli.py` v1.2, `tools/infer_batch_rvc.py` v1.2, `DiffSinger/autoclean.py`) + ซ่อมลิงก์ Drive ID เสีย 3 จุดใน `Update_From_Drive.bat` v1.6.0
+- **สถานะระบบ:** พร้อมใช้งาน (0 SyntaxError, 0 bare `except:`, 0 dead Drive IDs ใน Manifest; รอทดสอบบนฮาร์ดแวร์จริงด้วย `runtime\python.exe`)
+- **งานค้างหรือเรื่องที่ต้องตัดสินใจ:** พิจารณาลบไฟล์เอกสารเวอร์ชันเก่าที่ซ้ำชื่อกัน (`About-Project.md`, `My_Mapping.md`, `Handoff.md` ฉบับก่อนหน้า) และโฟลเดอร์ `Thai_RVC_WebUI` ว่างที่ซ้ำใน `My Computer (2)` เพื่อความสะอาดของ Google Drive
+- **จุดที่ผู้รับช่วงต่อต้องระวัง:** ห้ามแตะ `runtime/` และห้ามแปลงไฟล์ `.py`/`.bat`/`.md` เป็น Google Docs ตอนอัปโหลดขึ้น Drive
+- **บันทึกอ้างอิง:** `history/20-12-2026_06-15.น.md`
+

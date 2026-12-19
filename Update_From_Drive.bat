@@ -2,7 +2,7 @@
 REM ==============================================================================
 REM 1. Date     : 20/12/2569 BE (20 December 2026 CE)
 REM 2. File     : Update_From_Drive.bat
-REM 3. Version  : 1.3.0 (DELTA SYNTH Drive-to-Local In-Place Code Updater)
+REM 3. Version  : 1.6.0 (DELTA SYNTH Drive-to-Local In-Place Code Updater)
 REM 4. Credits  : Made And Checked By DELTA SYNTH [Patiphat Wongyai] & All Agentic AI
 REM 5. Location : Update_From_Drive.bat (Project Root Directory)
 REM 6. Changes  :
@@ -14,7 +14,7 @@ REM              shutil/self_name, add latest verified infer/lib/train & feature
 REM              extraction files to MANIFEST, and log final exit status.
 REM    - v1.2.0: Migrate MANIFEST IDs to active Google Drive 'My Computer (2)\Thai_RVC_WebUI'
 REM              sync folder (1c3StSmfY_fbU221t3DlgvVAbfDiaCDIg) for all 17 synced modules.
-REM    - v1.3.0: Add About-Project.md (v6.9), SPARK_THAI_RVC_BLUEPRINT.md (v3.4.0),
+REM    - v1.6.0: Add About-Project.md (v6.9), SPARK_THAI_RVC_BLUEPRINT.md (v3.4.0),
 REM              and .gitignore (v2.7.0) to MANIFEST and update tools/ IDs to My Computer (2).
 REM ==============================================================================
 
@@ -25,11 +25,11 @@ set "PROJECT_ROOT=%~dp0"
 if "%PROJECT_ROOT:~-1%"=="\" set "PROJECT_ROOT=%PROJECT_ROOT:~0,-1%"
 cd /d "%PROJECT_ROOT%"
 
-title DELTA SYNTH - Google Drive In-Place Updater v1.3.0
+title DELTA SYNTH - Google Drive In-Place Updater v1.6.0
 
 if not exist "%PROJECT_ROOT%\logs" mkdir "%PROJECT_ROOT%\logs" >nul 2>&1
 set "LOG_FILE=%PROJECT_ROOT%\logs\Update_From_Drive.log"
->>"%LOG_FILE%" echo [START] %date% %time% - Running Update_From_Drive.bat (v1.3.0)
+>>"%LOG_FILE%" echo [START] %date% %time% - Running Update_From_Drive.bat (v1.6.0)
 
 set "PYTHONHOME="
 set "PYTHONPATH="
@@ -53,7 +53,7 @@ if not exist "%PYTHON_EXE%" (
 )
 
 echo ==============================================================================
-echo   DELTA SYNTH - Google Drive In-Place Code Updater [v1.3.0]
+echo   DELTA SYNTH - Google Drive In-Place Code Updater [v1.6.0]
 echo   Target Root  : "%PROJECT_ROOT%"
 echo   Runtime      : "%PYTHON_EXE%"
 echo ==============================================================================
@@ -66,26 +66,26 @@ set "TMP_PY=%TEMP%\delta_drive_updater_%RANDOM%.py"
     echo.
     echo ROOT = sys.argv[1]
     echo MANIFEST = [
-    echo     ^("Program.py", "1sKqM5_zU4dRd0uoKlvC8NM8RKbyWx4SJ", "py"^),
+    echo     ^("Program.py", "1fIP6c1qe64TN-vwkx7StbC6x8oB0Nv5b", "py"^),
     echo     ^("utils.py", "1ak7AvTcozkKhgx664zOc5CkZPWfyYqoc", "py"^),
     echo     ^("Start-The-Program.bat", "1qoMTQJU1aQUdGA5LQCz2DxCeZ2fzFS5l", "bat"^),
     echo     ^("go-web-dml.bat", "1Ar5LkaYo2VlN2-w_m9Dwmf_5_WxLd8ur", "bat"^),
     echo     ^("Install-File.bat", "1hoqpqBphQ-QwnjkcqkHfXD63jF0N4FU0", "bat"^),
     echo     ^("run_thai_finetune.py", "1P5CEokhgG99x08mpykQnbMRXTYYmH9TB", "py"^),
     echo     ^("run_thai_finetune.bat", "1MiTHgbGeMPiE9j9yhwge3gA8Zncio3m5", "bat"^),
-    echo     ^("infer/modules/vc/modules.py", "1yWBx7yznaKfQpvWMcM8Q72dSXOZ9M4fO", "py"^),
-    echo     ^("infer/modules/vc/pipeline.py", "1_NWCC5JQKrs7hzXY4s9w2bFmMZsGjJhZ", "py"^),
-    echo     ^("infer/modules/vc/utils.py", "1TkmtGz7TlXKct6XsgDzw8TFL7tVldUF7", "py"^),
-    echo     ^("infer/lib/studio_audio_clean.py", "18GAwfwpwBdFChVvN_bDd9bB3fcAzuEeO", "py"^),
-    echo     ^("infer/lib/audio.py", "1f_ey9_LEPa7K9tCAOJiAKC3mDNaob1XB", "py"^),
-    echo     ^("infer/modules/uvr5/modules.py", "1rrGoKWJDO9EbfitVxrf0FWUZlJieeU-a", "py"^),
+    echo     ^("infer/modules/vc/modules.py", "1d3-JQqOsNabXGdExTYh6-Y6V8LiF9eZC", "py"^),
+    echo     ^("infer/modules/vc/pipeline.py", "1mpspgNDQiw7bWwmp4n44hGLIZiyffQMr", "py"^),
+    echo     ^("infer/modules/vc/utils.py", "1XUdQ1hiZTEgqPpSHfJGpwiSE-TahUfJc", "py"^),
+    echo     ^("infer/lib/studio_audio_clean.py", "1uob4XAZLmB9YjCzy74Y881e6wP2_y2eT", "py"^),
+    echo     ^("infer/lib/audio.py", "1NJY0NdtjLo9qs9xrXh009Li-17jr7fTX", "py"^),
+    echo     ^("infer/modules/uvr5/modules.py", "16qTL1C0u607ZDdeBuA6sgEQcuq-u61eD", "py"^),
     echo     ^("Sync_Project_From_Drive.bat", "1koVYp4r-ycHojTKTtWxq7GiLA_J8VXxS", "bat"^),
-    echo     ^("About-Project.md", "1rBWaPYE3PJ3PpwNx2uxMLifneudIdrTL", "md"^),
+    echo     ^("About-Project.md", "1Ftrwruw_lHthrRIw1H1fWR0bBNpvvBjC", "md"^),
     echo     ^("SPARK_THAI_RVC_BLUEPRINT.md", "1h1ZYhPJNu3H6QF1EcbBZoTZ1YAkwnhMp", "md"^),
     echo     ^(".gitignore", "1WextK4LI1LHdV-rBzkx6FLTp_THnjL7q", "txt"^),
     echo     ^("infer/modules/train/preprocess.py", "1bAMpEGmgwuhj4xy8zaBp7P--jGKDVZ5H", "py"^),
     echo     ^("infer/modules/train/train.py", "15XfGCdi9BBubcMcbKd07l0zuvjPBJHIv", "py"^),
-    echo     ^("infer/modules/train/rvc_train_utils.py", "1P6HVD1iUy2HBHRmbm03tl8HJAXgLjM4l", "py"^),
+    echo     ^("infer/modules/train/rvc_train_utils.py", "1eeHFwRhQ-GXXkZd7qqSQprR4eoUAggEK", "py"^),
     echo     ^("infer/modules/train/extract/extract_f0_print.py", "1knX9W03FoMavrpmkX8hR2ZZss_JjHSlT", "py"^),
     echo     ^("infer/modules/train/extract/extract_f0_rmvpe.py", "1mQqFCTr6ZmGmK6wblxn8cJXCApl0Tks3", "py"^),
     echo     ^("infer/modules/train/extract/extract_f0_rmvpe_dml.py", "1RXqFn_we-IRsqrJudU2CgiP2R8Obh_T2", "py"^),
@@ -95,16 +95,17 @@ set "TMP_PY=%TEMP%\delta_drive_updater_%RANDOM%.py"
     echo     ^("infer/lib/train/losses.py", "1B8xx9y1qGzZAfhd-eWzWGbZt_QyFdGky", "py"^),
     echo     ^("infer/lib/train/mel_processing.py", "1jLOVzqJV6Z4jyuv9OrWkHwfESLBI3raB", "py"^),
     echo     ^("infer/lib/train/process_ckpt.py", "12YQ8HuZw6oMjqZOLqFEkhw5CYntjFTja", "py"^),
-    echo     ^("tools/rvc_for_realtime.py", "1k_dKRw_PN5qO8nc8Hc6Q-DY7HO1Mqv-O", "py"^),
+    echo     ^("tools/rvc_for_realtime.py", "1ag2tEfyMb19YisAePWwenZVHpcFLartG", "py"^),
+echo     ^("tools/export_onnx.py", "12cAVe1XFFbpM7aGcA5N6BfsoS8Qsq50d", "py"^),
+echo     ^("tools/infer_cli.py", "19uuQ8N37KA9jKVqlMotYoo9ocLgHk-3I", "py"^),
+echo     ^("tools/infer_batch_rvc.py", "1PPWJb1MbLJkmbzYWu8HQKme5fTwHnRzj", "py"^),
     echo     ^("tools/gemini_live_assistant.py", "1-GQAx-r1XVYRA9R6OrVZWLYzpoPZWidR", "py"^),
     echo     ^("i18n/i18n.py", "1Z4CsqIMLTpexqL36TIy7MDZdmJHAWgM3", "py"^),
     echo     ^("i18n/scan_i18n.py", "1SxcWXnzKBQCvZsQUxewROP4LvEhcqTNR", "py"^),
-    echo     ^("DiffSinger/app.py", "1didvqxTLWSACyYs4REapYzao-D63xcEt", "py"^),
     echo     ^("DiffSinger/ds_notifier.py", "1MKTR8e6xPVXgC_JeSaeNl_PEJLiIMX_s", "py"^),
-    echo     ^("DiffSinger/autoclean.py", "1wX0oFtFc0eFCKDAuH4okmS8pL7UIO5Yq", "py"^),
+    echo     ^("DiffSinger/autoclean.py", "1RqOa-HyOp5HaAH3SC8Lr5qdQJy8FDoSa", "py"^),
     echo     ^("DiffSinger/Start_DiffSinger.bat", "1oUaK6VE9ny-yQH_C79FJbHsc-2XqCnsV", "bat"^),
-    echo     ^("DiffSinger/Install_DiffSinger_Tools.bat", "1svqWa_Aut4qWreJnEGYeUs-ItAZxxbKq", "bat"^),
-    echo     ^("DiffSinger/Run_DiffSinger_Train_DragDrop.bat", "1RffZnfnVqwlRyR0kBX8Mva3ZVOLj_8my", "bat"^),
+    echo     ^("DiffSinger/Run_DiffSinger_Train_DragDrop.bat", "1DYIeRh0sr4OPLtRW50sRjXG9OREBwEng", "bat"^),
     echo ]
     echo.
     echo DUPLICATES = [

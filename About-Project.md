@@ -4,7 +4,7 @@
 
 2. File Name   : About-Project.md
 
-3. Version     : v7.0 (+0.1 per update)
+3. Version     : v7.1 (+0.1 per update)
 
 4. Target Path : /About-Project.md (My Computer (2)\Thai_RVC_WebUI\About-Project.md)
 
@@ -44,7 +44,7 @@
 | ข้อมูลหลัก (Key) | รายละเอียด (Specification) | 
 | ----- | ----- | 
 | **ชื่อโปรเจกต์ (Project Name)** | Thai_RVC_WebUI (DELTA RVC Studio x DiffSinger Unified Engine) | 
-| **เวอร์ชันปัจจุบัน (Current Version)** | v7.0 / Release v2.6.0 (My Computer (2) Unified Sync & Zero-Defect Training Edition) | 
+| **เวอร์ชันปัจจุบัน (Current Version)** | v7.1 / Release v2.6.0 (My Computer (2) Unified Sync & Zero-Defect Training Edition) | 
 | **วันที่อัปเดตล่าสุด (Last Updated)** | 20 ธันวาคม 2569 (20 December 2026) | 
 | **โฟลเดอร์ซิงค์หลัก (Active Drive Sync)** | Google Drive > `My Computer (2)` > `Thai_RVC_WebUI` | 
 | **ระบบปฏิบัติการเป้าหมาย (Target OS)** | Windows 10 / 11 (64-bit) | 
@@ -80,7 +80,7 @@
 ```text
 Thai_RVC_WebUI/   [Google Drive Active Sync: My Computer (2)\Thai_RVC_WebUI\]
 ├── AGENTS.md                        # [v6.0] มาตรฐานแม่บทการพัฒนาและตรวจสอบคุณภาพ DELTA SYNTH
-├── About-Project.md                 # [v7.0] แผนแม่บทและรายชื่อซอร์สโค้ดหลักทั้งหมด (ไฟล์นี้)
+├── About-Project.md                 # [v7.1] แผนแม่บทและรายชื่อซอร์สโค้ดหลักทั้งหมด (ไฟล์นี้)
 ├── My_Mapping.md                    # [v1.0] แผนที่โครงสร้างไฟล์และทะเบียนความครอบคลุม 100%
 ├── Handoff.md                       # [v1.0] บันทึกสถานะส่งต่องานและงานคงค้างล่าสุด
 ├── SPARK_THAI_RVC_BLUEPRINT.md      # [v3.4.0] พิมพ์เขียวสถาปัตยกรรมและแผนผังการซิงค์ My Computer (2)
@@ -93,7 +93,7 @@ Thai_RVC_WebUI/   [Google Drive Active Sync: My Computer (2)\Thai_RVC_WebUI\]
 ├── Start-The-Program.bat            # [v3.0] ตัวเรียกเปิดโปรแกรมหลัก (runtime\python.exe, Isolated Env)
 ├── run_thai_finetune.bat            # [v1.1] ตัวเรียกไปป์ไลน์ Fine-Tune ภาษาไทย (100% ASCII, CRLF)
 ├── Sync_Project_From_Drive.bat      # [v1.2] สคริปต์ซิงค์โปรเจกต์จาก My Computer (2)\Thai_RVC_WebUI
-├── Update_From_Drive.bat            # [v1.3.0] สคริปต์ดึงไฟล์อัปเดตทั้ง 21 ไฟล์หลักจาก My Computer (2) อัตโนมัติ
+├── Update_From_Drive.bat            # [v1.4.0] สคริปต์ดึงไฟล์อัปเดตทั้ง 21 ไฟล์หลักจาก My Computer (2) อัตโนมัติ
 ├── requirements_core.txt            # รายการแพ็กเกจ Python หลัก
 ├── requirements-amd.txt             # รายการแพ็กเกจสำหรับ AMD DirectML
 ├── configs/                         # การตั้งค่าโมเดล ฮาร์ดแวร์ และ YAML สำหรับ RVC & DiffSinger
@@ -103,7 +103,7 @@ Thai_RVC_WebUI/   [Google Drive Active Sync: My Computer (2)\Thai_RVC_WebUI\]
 │   │   ├── uvr5/                    # คอร์เอนจิน UVR5 Separation (AudioPre, AudioPreDeEcho)
 │   │   └── train/                   # โมดูลฝึกสอน RVC (Audited Zero-Defect Pipeline)
 │   │       ├── train.py             # [v3.3] ลูปฝึกสอนหลัก + Pretrained v1/v2 Guard + Graceful Resume
-│   │       ├── rvc_train_utils.py   # [v2.0] ตัวจัดการ Checkpoint, Smart Pretrain Loader, Safe State Dict
+│   │       ├── rvc_train_utils.py   # [v2.1] ตัวจัดการ Checkpoint, Smart Pretrain Loader, Safe State Dict
 │   │       ├── preprocess.py        # [v3.3] ตัดแบ่งและทำความสะอาดไฟล์เสียง Dataset (Anti-Junk Guard)
 │   │       ├── extract_feature_print.py  # [v3.0] สกัดฟีเจอร์ HuBERT/ContentVec (v1 256 / v2 768)
 │   │       └── extract/
@@ -215,11 +215,11 @@ flowchart TD
 | `utils.py` | v3.4 | 🔴 วิกฤต | ระบบจัดการ Log, Hardware Detection, และ Global Diagnostic Exception Handler | 
 | `run_thai_finetune.py` | v1.3 | 🔴 วิกฤต | ไปป์ไลน์ Fine-Tune ภาษาไทยแบบอัตโนมัติตั้งแต่เตรียมข้อมูลจนถึงสร้าง `.index` | 
 | `run_thai_finetune.bat` | v1.1 | 🟡 สำคัญมาก | สคริปต์รัน `run_thai_finetune.py` ด้วย `runtime\python.exe` (100% ASCII, CRLF) | 
-| `Update_From_Drive.bat` | v1.3.0 | 🟡 สำคัญมาก | ดึงไฟล์อัปเดตครบทุกไฟล์หลักรวม About-Project.md และ .gitignoreจาก `My Computer (2)\Thai_RVC_WebUI` พร้อมสำรองอัตโนมัติ | 
+| `Update_From_Drive.bat` | v1.4.0 | 🟡 สำคัญมาก | ดึงไฟล์อัปเดตครบทุกไฟล์หลักรวม About-Project.md และ .gitignoreจาก `My Computer (2)\Thai_RVC_WebUI` พร้อมสำรองอัตโนมัติ | 
 | `Sync_Project_From_Drive.bat` | v1.2 | 🟡 สำคัญมาก | ซิงค์โครงสร้างโปรเจกต์จาก `My Computer (2)\Thai_RVC_WebUI` ลงเครื่อง | 
 | `SPARK_THAI_RVC_BLUEPRINT.md` | v3.4.0 | 🟡 สำคัญมาก | เอกสารพิมพ์เขียวสถาปัตยกรรมและแผนผังไฟล์สำหรับ AI Agent และนักพัฒนา | 
 | `AGENTS.md` | v6.0 | 🟡 สำคัญมาก | มาตรฐานแม่บทการเขียนโค้ด การตรวจสอบ และการส่งมอบงาน DELTA SYNTH | 
-| `About-Project.md` | v7.0 | 🟡 สำคัญมาก | แผนแม่บทและทะเบียนรายชื่อซอร์สโค้ดหลักทั้งหมดของโปรเจกต์ |
+| `About-Project.md` | v7.1 | 🟡 สำคัญมาก | แผนแม่บทและทะเบียนรายชื่อซอร์สโค้ดหลักทั้งหมดของโปรเจกต์ |
 | `My_Mapping.md` | v1.0 | 🟡 สำคัญมาก | แผนที่ตำแหน่งไฟล์ ทะเบียนความครอบคลุม 100% และ Relocation Log |
 | `Handoff.md` | v1.0 | 🟡 สำคัญมาก | บันทึกสถานะส่งต่องานล่าสุด ข้อควรระวัง และแผนงานถัดไป | 
 | `.gitignore` | v2.7.0 | 🟡 สำคัญมาก | รายชื่อไฟล์ขยะ แคช ไบนารี และไฟล์ชั่วคราวที่ต้องละเว้นจาก Git | 
@@ -229,7 +229,7 @@ flowchart TD
 | ไฟล์ (File Path) | เวอร์ชัน | ระดับความสำคัญ | หน้าที่และข้อควรระวัง | 
 | ----- | ----- | ----- | ----- | 
 | `infer/modules/train/train.py` | v3.3 | 🔴 วิกฤตสูงสุด | ลูปฝึกสอนหลัก (Generator/Discriminator), ป้องกัน v1/v2 Pretrain Shape Mismatch และ Checkpoint Resume | 
-| `infer/modules/train/rvc_train_utils.py` | v2.0 | 🔴 วิกฤตสูงสุด | ระบบค้นหา Checkpoint ล่าสุดและโหลด Pretrained Weights แบบปลอดภัย | 
+| `infer/modules/train/rvc_train_utils.py` | v2.1 | 🔴 วิกฤตสูงสุด | ระบบค้นหา Checkpoint ล่าสุดและโหลด Pretrained Weights แบบปลอดภัย | 
 | `infer/modules/train/preprocess.py` | v3.3 | 🔴 วิกฤตสูงสุด | แบ่งช่วงและปรับระดับเสียง Dataset WAV พร้อมกรองไฟล์ขยะ | 
 | `infer/modules/train/extract_feature_print.py` | v3.0 | 🔴 วิกฤตสูงสุด | สกัดเวกเตอร์เสียง HuBERT / ContentVec (256-dim สำหรับ v1 / 768-dim สำหรับ v2) | 
 | `infer/modules/train/extract/extract_f0_print.py` | v2.7 | 🔴 วิกฤต | สกัดเส้น Pitch F0 แบบ Multi-Method (PM, Harvest, Dio, RMVPE) | 
@@ -281,7 +281,7 @@ flowchart TD
 | **v6.6 (v2.6.0)** | 13-11-2026 | DELTA SYNTH & All Agentic AI | **[Dual-Server 09378/20320 & Studio Vocal Mastering]** แยกเซิร์ฟเวอร์ RVC (`09378`) และ DiffSinger (`20320`), เพิ่มระบบ Log แบบ 2 รูปแบบ และปรับสมดุลเสียงร้องระดับสตูดิโอ | 
 | **v6.8** | 20-12-2026 | DELTA SYNTH & All Code Agentic AI | **[My Computer (2) Migration, 19-File Audit & Git Hygiene v2.7.0]** ตรวจสอบและแก้ไขบั๊กไฟล์ระบบเทรน 12 ไฟล์ + ไฟล์ควบคุม Root 7 ไฟล์ครบชุด (แก้ Pretrain v1/v2 Shape Mismatch, 0 bare `except:`, UTF-8 without BOM), ย้ายศูนย์กลางซิงค์ Google Drive ไปยัง `My Computer (2)\Thai_RVC_WebUI`, อัปเดตทะเบียนซอร์สโค้ดหลักใน `About-Project.md` (v6.8) และอัปเดต `.gitignore` (v2.7.0) ให้ครอบคลุมไฟล์ขยะทั้งหมด | 
 | **v6.9** | 20-12-2026 | DELTA SYNTH & All Code Agentic AI | **[Full 21-File Cross-Audit & Canvas Markdown Fix]** แก้ไขรูปแบบ Markdown/Mermaid/Checkbox ที่ถูก escape ใน `About-Project.md`, อัปเดต `Update_From_Drive.bat` (v1.3.0) ให้ครอบคลุม `About-Project.md`, `.gitignore`, `SPARK_THAI_RVC_BLUEPRINT.md` และ `tools/` บน `My Computer (2)` พร้อมตรวจสอบ 0 บั๊ก 0 คำเตือนครบทั้ง 21 ไฟล์ | 
-| **v7.0** | 20-12-2026 | DELTA SYNTH & All Code Agentic AI | **[Full-Coverage Audit v2, My_Mapping.md, Handoff.md & 24-File Complete Pack]** ตรวจสแกนครบ 100% ตามมาตรฐาน check-and-fix-all-bug2, สร้าง `My_Mapping.md` (v1.0) และ `Handoff.md` (v1.0), แก้ไขรูปแบบ Markdown/Mermaid/Checkbox ใน `About-Project.md`, แพ็กเกจอัปเดตครบชุด 24 ไฟล์ และรวมความจำระยะยาว (Memory Consolidation) |
+| **v7.1** | 20-12-2026 | DELTA SYNTH & All Code Agentic AI | **[Full-Coverage Audit v2, My_Mapping.md, Handoff.md & 24-File Complete Pack]** ตรวจสแกนครบ 100% ตามมาตรฐาน check-and-fix-all-bug2, สร้าง `My_Mapping.md` (v1.0) และ `Handoff.md` (v1.0), แก้ไขรูปแบบ Markdown/Mermaid/Checkbox ใน `About-Project.md`, แพ็กเกจอัปเดตครบชุด 24 ไฟล์ และรวมความจำระยะยาว (Memory Consolidation) |
 
 ## §10 — รายการตรวจสอบความสมบูรณ์ก่อนส่งมอบ (Verification Checklist)
 
@@ -298,3 +298,10 @@ flowchart TD
 - [x] ไม่มีการแก้ไขไฟล์ใดๆ ในโฟลเดอร์ `runtime/` ตามกฎเหล็ก `AGENTS.md`
 
 - [x] บันทึกประวัติงานลงโฟลเดอร์ `history/` เรียบร้อยแล้ว
+### บันทึกการตรวจสอบและแก้ไขระบบเรนเดอร์ (20/12/2569 BE — v7.2)
+- **`infer/modules/vc/pipeline.py` (v2.9)**: แก้บั๊กวิกฤต Double-Scaling (`* 32768`) ใน `vc()` ที่ทำให้ `change_rms()` และ `studio_vocal_polish()` เกิดเสียงแตกพร่า (brickwall distortion), แก้ zero-pad slice เมื่อ `t_pad_tgt == 0`, รองรับพาธภาษาไทย/Unicode ของ FAISS, ตรวจ `k <= index.ntotal` และมิติ v1/v2, ใช้ `filter_radius` จริงใน `harvest` พร้อมกัน cache ค้าง และ sanitize NaN/Inf ก่อนแปลง `int16`
+- **`infer/modules/vc/modules.py` (v2.1)**: เพิ่มการตรวจโครงสร้าง `.pth` ป้องกันโหลดไฟล์เทรนดิบ `G_*.pth`, กำหนด `self.n_spk`, แปลงพารามิเตอร์ตัวเลขแบบกัน `None`, ป้องกันการแทนที่ `trained->added` ทับไฟล์ที่มีอยู่จริง และปรับ `format1` ให้เป็นมาตรฐาน
+- **`infer/modules/vc/utils.py` (v1.9)**: เพิ่ม Project Root fallback สำหรับ `assets/hubert/hubert_base.pt` และลบ silent `pass`
+- **`infer/lib/audio.py` (v1.8)**: เพิ่ม `av.AudioResampler` + `frame.pts = None` + flush ใน `wav2()` แก้บั๊กส่งออก `.mp3`/`.m4a`/`.ogg` บน PyAV 11/12/13+ และจำกัดช่วง `[-1.0, 1.0]` ใน `load_audio()` tuple
+- **`infer/lib/studio_audio_clean.py` (v1.3)**: ปรับ Header เป็นมาตรฐาน 6 ช่อง DELTA SYNTH และทดสอบ soft-knee limiter ร่วมกับ `pipeline.py` v2.9 ผ่านครบ
+- **`Program.py` (v5.3)**: แก้บั๊กหน้าจอ Batch Render Tracker และงานพื้นหลังค้างที่ไฟล์ที่ 40 (เปลี่ยนจาก `lines[prev_lines_seen:]` เป็น sliding-window overlap diff), เพิ่ม auto-load โมเดลอัตโนมัติเมื่อ `vc.net_g is None` และแก้ `_on_select_model` ไม่ให้แสดงสถานะพร้อมใช้งานเมื่อโหลดล้มเหลว

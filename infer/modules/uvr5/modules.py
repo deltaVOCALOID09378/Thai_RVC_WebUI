@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # ==============================================================================
-# 1. Date     : 03/12/2569 BE (03 December 2026 CE)
+# 1. Date     : 20/12/2569 BE (20 December 2026 CE)
 # 2. File     : modules.py
-# 3. Version  : 1.8
+# 3. Version  : 1.9
 # 4. Credits  : Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
 #               Original by RVC-Project & DELTA SYNTH
 # 5. Location : infer\modules\uvr5\modules.py
@@ -11,6 +11,8 @@
 #    - [v1.8] บังคับใช้ Header 6 ช่อง, ล้างไฟล์ชั่วคราว .reformatted.wav ใน TEMP อัตโนมัติ,
 #             แก้ลำดับโฟลเดอร์ปลายทางให้ตรงกับ UI ภาษาไทย, เพิ่มรายงานความคืบหน้าและสรุปผล
 #             ลงกล่องข้อความบนหน้าเว็บทั้งหมดโดยไม่ส่งออก CMD
+#    - [v1.9] แก้ลำดับอาร์กิวเมนต์ onnx_dereverb_By_FoxJoy บน fast-path 44.1kHz,
+#             แก้บั๊กแจ้งเตือนสำเร็จปลอมเมื่อ path_audio พังและไม่มี _path_audio_, และลบ silent pass
 # ==============================================================================
 
 import gc
@@ -127,9 +129,14 @@ def uvr(model_name, inp_root, save_root_vocal, paths, save_root_ins, agg, format
                     and hasattr(pre_fun, "_path_audio_")
                 ):
                     need_reformat = 0
-                    pre_fun._path_audio_(
-                        inp_path, save_root_ins, save_root_vocal, format0
-                    )
+                    if model_name == "onnx_dereverb_By_FoxJoy":
+                        pre_fun._path_audio_(
+                            inp_path, save_root_vocal, save_root_ins, format0
+                        )
+                    else:
+                        pre_fun._path_audio_(
+                            inp_path, save_root_ins, save_root_vocal, format0
+                        )
                     done = 1
             except Exception:
                 need_reformat = 1
@@ -167,12 +174,20 @@ def uvr(model_name, inp_root, save_root_vocal, paths, save_root_ins, agg, format
                     elapsed = ttime() - file_start
                     infos.append(f"✅ [{idx}/{total_files}] แยกเสียงสำเร็จ: {orig_name} ({elapsed:.2f} วินาที)")
                     yield "\n".join(infos)
-                except Exception:
+                except Exception as first_exc:
                     try:
                         if done == 0 and hasattr(pre_fun, "_path_audio_"):
-                            pre_fun._path_audio_(
-                                inp_path, save_root_ins, save_root_vocal, format0
-                            )
+                            if model_name == "onnx_dereverb_By_FoxJoy":
+                                pre_fun._path_audio_(
+                                    inp_path, save_root_vocal, save_root_ins, format0
+                                )
+                            else:
+                                pre_fun._path_audio_(
+                                    inp_path, save_root_ins, save_root_vocal, format0
+                                )
+                            done = 1
+                        elif done == 0:
+                            raise first_exc
                         elapsed = ttime() - file_start
                         infos.append(f"✅ [{idx}/{total_files}] แยกเสียงสำเร็จ: {orig_name} ({elapsed:.2f} วินาที)")
                         yield "\n".join(infos)
@@ -194,8 +209,8 @@ def uvr(model_name, inp_root, save_root_vocal, paths, save_root_ins, agg, format
                 if tmp_path and os.path.isfile(tmp_path):
                     try:
                         os.remove(tmp_path)
-                    except OSError:
-                        pass
+                    except OSError as rm_exc:
+                        logger.debug("Temp file cleanup skipped: %s", rm_exc)
 
         total_elapsed = ttime() - start_all
         infos.append(
@@ -232,8 +247,8 @@ def uvr(model_name, inp_root, save_root_vocal, paths, save_root_ins, agg, format
                     if hasattr(pre_fun, "model"):
                         del pre_fun.model
                 del pre_fun
-            except Exception:
-                pass
+            except Exception as cleanup_exc:
+                logger.debug("UVR5 model cleanup skipped: %s", cleanup_exc)
         gc.collect()
         if torch.cuda.is_available():
             torch.cuda.empty_cache()

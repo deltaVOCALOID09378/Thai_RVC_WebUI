@@ -1,16 +1,16 @@
 # -*- coding: utf-8 -*-
 # ==============================================================================
-# File: audio.py
-# Path: infer\lib\audio.py
-# Date: 03/12/2569 BE (03 December 2026 CE)
-# Description: RVC WebUI Audio Loader & Converter / โมดูลโหลดและแปลงไฟล์เสียง RVC
-# Version: 1.7
-# Changes:
-#   - v1.6: Added early file-existence & Unicode control-char sanitization before PyAV/FFmpeg.
-#   - v1.7: Added av.AudioResampler and encoder flush in audio2(), writable .copy() buffer
-#           in load_audio(), dtype-safe tuple normalization, and removed dead code.
-# Made And Checked By DELTA SYNTH & Gemini AI
-# Original by RVC-Project
+# 1. Date     : 20/12/2569 BE (20 December 2026 CE)
+# 2. File     : audio.py
+# 3. Version  : 1.8
+# 4. Credits  : Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
+#               Original by RVC-Project
+# 5. Location : infer\lib\audio.py
+# 6. Changes  :
+#    - [v1.6] เพิ่มการตรวจไฟล์และล้าง Unicode control-char ก่อนเรียก PyAV/FFmpeg
+#    - [v1.7] เพิ่ม av.AudioResampler และ encoder flush ใน audio2(), writable .copy() ใน load_audio()
+#    - [v1.8] เพิ่ม av.AudioResampler + frame.pts=None + flush ใน wav2() แก้บั๊กส่งออก mp3/m4a/ogg บน PyAV 11+,
+#             จำกัดช่วง [-1, 1] ใน load_audio() tuple และเปลี่ยน silent pass เป็น logger.debug
 # ==============================================================================
 
 from io import BytesIO
@@ -47,11 +47,37 @@ def wav2(i, o, format):
         if format == "mp4":
             format = "aac"
 
-        ostream = out.add_stream(format)
+        in_stream = inp.streams.audio[0]
+        ostream = out.add_stream(format, rate=in_stream.rate or 44100)
+        target_fmt = getattr(getattr(ostream, "format", None), "name", None)
+        target_layout = getattr(getattr(ostream, "layout", None), "name", None) or "mono"
+        resampler = (
+            av.AudioResampler(format=target_fmt, layout=target_layout, rate=ostream.rate)
+            if target_fmt
+            else None
+        )
 
         for frame in inp.decode(audio=0):
-            for p in ostream.encode(frame):
-                out.mux(p)
+            if resampler is not None:
+                out_frames = resampler.resample(frame)
+                if not isinstance(out_frames, list):
+                    out_frames = [out_frames] if out_frames is not None else []
+            else:
+                out_frames = [frame]
+            for rframe in out_frames:
+                rframe.pts = None
+                for p in ostream.encode(rframe):
+                    out.mux(p)
+
+        if resampler is not None:
+            flushed = resampler.resample(None)
+            if flushed:
+                if not isinstance(flushed, list):
+                    flushed = [flushed]
+                for rframe in flushed:
+                    rframe.pts = None
+                    for p in ostream.encode(rframe):
+                        out.mux(p)
 
         for p in ostream.encode(None):
             out.mux(p)
@@ -63,13 +89,13 @@ def wav2(i, o, format):
         if out is not None and hasattr(out, "close"):
             try:
                 out.close()
-            except Exception:
-                pass
+            except Exception as close_exc:
+                logger.debug("Audio stream close ignored: %s", close_exc)
         if inp is not None and hasattr(inp, "close"):
             try:
                 inp.close()
-            except Exception:
-                pass
+            except Exception as close_exc:
+                logger.debug("Audio stream close ignored: %s", close_exc)
 
 
 def audio2(i, o, format, sr):
@@ -119,13 +145,13 @@ def audio2(i, o, format, sr):
         if out is not None and hasattr(out, "close"):
             try:
                 out.close()
-            except Exception:
-                pass
+            except Exception as close_exc:
+                logger.debug("Audio stream close ignored: %s", close_exc)
         if inp is not None and hasattr(inp, "close"):
             try:
                 inp.close()
-            except Exception:
-                pass
+            except Exception as close_exc:
+                logger.debug("Audio stream close ignored: %s", close_exc)
 
 
 def load_audio(file, sr):
@@ -176,7 +202,7 @@ def load_audio(file, sr):
             orig_sr, raw_audio = file[0], np.asarray(file[1])
             if np.issubdtype(raw_audio.dtype, np.integer):
                 max_val = float(np.iinfo(raw_audio.dtype).max)
-                audio = raw_audio.astype(np.float32) / max(max_val, 1.0)
+                audio = np.clip(raw_audio.astype(np.float32) / max(max_val, 1.0), -1.0, 1.0)
             else:
                 audio = raw_audio.astype(np.float32)
             if audio.ndim == 2:

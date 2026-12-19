@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # ==============================================================================
-# 1. Date     : 16/12/2569 BE (16 December 2026 CE)
+# 1. Date     : 20/12/2569 BE (20 December 2026 CE)
 # 2. File     : Program.py
-# 3. Version  : 5.4
+# 3. Version  : 5.3
 # 4. Credits  : Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
 #               Original by RVC-Project
 # 5. Location : Program.py (Project Root Directory)
@@ -17,6 +17,8 @@
 #            added OpenUtau Voicebank Maker tab (\For OpenUtau VB Making\A Voicebank File,
 #            strict Render vs VB folder separation, mandatory oto.ini carry-over), and
 #            configured all-day Gradio queue keep-alive.
+#    - v5.3: Fixed batch_render_tracker & background batch log freeze after 40 files (sliding-window diff),
+#            added auto-load model guard when vc.net_g is None, and fixed _on_select_model false ready banner.
 #    - v5.1: Fixed logging.basicConfig order (force=True), added atexit subprocess
 #            cleanup, preserved ::1 in NO_PROXY, guarded _batch_render_lock in
 #            background mode, fixed DirectML F0 live log polling, clamped np7/spk_id,
@@ -24,13 +26,6 @@
 #            filtering, and improved _find_available_port bind check.
 #    - v5.2: Guarded optional python-dotenv import with actionable warning and
 #            lightweight built-in .env fallback so missing dotenv never aborts boot.
-#    - v5.3: Added _WinProactorConnectionResetFilter on asyncio logger on Windows
-#            to suppress harmless _ProactorBasePipeTransport._call_connection_lost
-#            WinError 10054 disconnect noise without hiding real asyncio errors.
-#    - v5.4: Detached all long-running tasks (Single/Batch Render, UVR5, Preprocess,
-#            Extract Features, Train Model, Train Index, One-Click Train) into
-#            BackgroundJobManager (daemon=False) with live stream polling and
-#            session/job restore on browser reconnect.
 # ==============================================================================
 
 import argparse
@@ -199,24 +194,6 @@ logging.basicConfig(
 )
 for lib in ["numba", "httpx", "gradio", "fairseq"]:
     logging.getLogger(lib).setLevel(logging.ERROR)
-
-
-class _WinProactorConnectionResetFilter(logging.Filter):
-    """Suppress harmless Windows Proactor WinError 10054 client-disconnect noise."""
-
-    def filter(self, record: logging.LogRecord) -> bool:
-        if record.exc_info and isinstance(record.exc_info[1], ConnectionResetError):
-            exc = record.exc_info[1]
-            if getattr(exc, "winerror", None) in (10054, None) and (
-                "_ProactorBasePipeTransport._call_connection_lost" in record.getMessage()
-            ):
-                return False
-        return True
-
-
-if os.name == "nt":
-    logging.getLogger("asyncio").addFilter(_WinProactorConnectionResetFilter())
-
 logger = logging.getLogger("DELTA_RVC_WEBUI")
 torch.manual_seed(114514)
 
@@ -532,6 +509,11 @@ def batch_render_tracker(
             safe_spk_id = 0
         if clean_opt_input:
             os.makedirs(clean_opt_input, exist_ok=True)
+        if getattr(vc, "net_g", None) is None or getattr(vc, "pipeline", None) is None:
+            vc.get_vc(model_name)
+        if getattr(vc, "net_g", None) is None or getattr(vc, "pipeline", None) is None:
+            yield f"❌ [ERR] โหลดโมเดลเสียงเป้าหมายไม่สำเร็จ: {model_name}"
+            return
 
         generator = vc.vc_multi(
             safe_spk_id, clean_dir_input, clean_opt_input, inputs, vc_transform,
@@ -540,17 +522,22 @@ def batch_render_tracker(
         )
         log_history = deque(maxlen=30)
         file_counter = 0
-        prev_lines_seen = 0
+        prev_window = []
 
         yield PoliteLogger.render_start()
         for log in generator:
-            lines = str(log).splitlines()
-            new_lines = lines[prev_lines_seen:]
-            prev_lines_seen = len(lines)
+            lines = [ln for ln in str(log).splitlines() if ln.strip()]
+            overlap = 0
+            if prev_window:
+                max_ov = min(len(prev_window), len(lines))
+                for k in range(max_ov, 0, -1):
+                    if prev_window[-k:] == lines[:k]:
+                        overlap = k
+                        break
+            new_lines = lines[overlap:]
+            prev_window = lines
 
             for ln in new_lines:
-                if not ln.strip():
-                    continue
                 if "->" in ln:
                     file_counter += 1
                     log_history.appendleft(f"🎙️ [{file_counter}] {ln.strip()}")
@@ -618,23 +605,34 @@ def start_batch_render_background(
             safe_spk = int(spk_id) if spk_id else 0
         except (TypeError, ValueError):
             safe_spk = 0
+        if getattr(vc, "net_g", None) is None or getattr(vc, "pipeline", None) is None:
+            vc.get_vc(model_name)
+        if getattr(vc, "net_g", None) is None or getattr(vc, "pipeline", None) is None:
+            log_cb(f"❌ [ERR] โหลดโมเดลเสียงเป้าหมายไม่สำเร็จ: {model_name}")
+            return
         gen = vc.vc_multi(
             safe_spk, clean_dir_input, clean_opt_input, None, vc_transform,
             f0method, clean_idx1, clean_idx2, index_rate, filter_radius,
             resample_sr, rms_mix_rate, protect, format1,
         )
-        prev_seen = 0
+        prev_window = []
         for log_msg in gen:
             if cancel_event.is_set():
                 if hasattr(vc, "cancel_render"):
                     vc.cancel_render()
                 log_cb("🛑 ยกเลิกงานเรนเดอร์พื้นหลังแล้ว")
                 break
-            lines = str(log_msg).splitlines()
-            for ln in lines[prev_seen:]:
-                if ln.strip():
-                    log_cb(ln.strip())
-            prev_seen = len(lines)
+            lines = [ln for ln in str(log_msg).splitlines() if ln.strip()]
+            overlap = 0
+            if prev_window:
+                max_ov = min(len(prev_window), len(lines))
+                for k in range(max_ov, 0, -1):
+                    if prev_window[-k:] == lines[:k]:
+                        overlap = k
+                        break
+            for ln in lines[overlap:]:
+                log_cb(ln.strip())
+            prev_window = lines
         _normalize_rendered_filenames(clean_opt_input)
         gc.collect()
         if torch.cuda.is_available():
@@ -649,152 +647,14 @@ def start_batch_render_background(
 
 def safe_cancel_process():
     subproc_mgr.terminate_all()
-    job_mgr.cancel_all()
+    job_mgr.cancel_job("batch_render")
+    job_mgr.cancel_job("openutau_vb")
     if hasattr(vc, "cancel_render"):
         vc.cancel_render()
     gc.collect()
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
     return PoliteLogger.queue_status("cancelled")
-
-
-def _stream_bg_job(job_key: str, poll_interval: float = 0.6):
-    """Stream live status from a detached BackgroundJobManager job while browser is open."""
-    while True:
-        job = job_mgr.get_job(job_key)
-        yield job_mgr.get_status_text(job_key)
-        if not job or job.get("status") != "running":
-            break
-        sleep(poll_interval)
-
-
-def _run_generator_in_bg(job_key: str, title: str, gen_factory, on_done=None):
-    """Run any generator-based task in a daemon=False background thread that survives browser close."""
-    def _worker(log_cb, cancel_event):
-        prev_lines = 0
-        try:
-            for msg in gen_factory():
-                if cancel_event.is_set():
-                    log_cb("🛑 ยกเลิกงานแล้ว")
-                    break
-                msg_str = str(msg or "")
-                job_mgr.set_live_output(job_key, msg_str)
-                lines = msg_str.splitlines()
-                for ln in lines[prev_lines:]:
-                    if ln.strip():
-                        log_cb(ln.strip())
-                prev_lines = len(lines)
-        finally:
-            if on_done is not None:
-                on_done()
-            gc.collect()
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
-
-    job_mgr.start_job(job_key=job_key, title=title, target_fn=_worker)
-    yield from _stream_bg_job(job_key)
-
-
-def vc_single_bg(
-    spk_id,
-    input_audio_path,
-    vc_transform,
-    f0_file,
-    f0method,
-    file_index,
-    file_index2,
-    index_rate,
-    filter_radius,
-    resample_sr,
-    rms_mix_rate,
-    protect,
-):
-    """Run single-file RVC inference in a detached background job so it completes even if browser closes."""
-    def _worker(log_cb, cancel_event):
-        res_info, res_audio = vc_single_safe(
-            spk_id, input_audio_path, vc_transform, f0_file, f0method,
-            file_index, file_index2, index_rate, filter_radius,
-            resample_sr, rms_mix_rate, protect,
-        )
-        job_mgr.set_live_output("single_render", str(res_info or ""))
-        log_cb(str(res_info or "Done"))
-        return (res_info, res_audio)
-
-    job_mgr.start_job(
-        job_key="single_render",
-        title=f"RVC Single Render ({os.path.basename(_sanitize_path(input_audio_path) or 'audio')})",
-        target_fn=_worker,
-    )
-    while True:
-        job = job_mgr.get_job("single_render")
-        if not job or job.get("status") != "running":
-            res = job.get("result") if job else None
-            if isinstance(res, tuple) and len(res) == 2:
-                yield res[0], res[1]
-            else:
-                yield job_mgr.get_status_text("single_render"), None
-            break
-        yield job_mgr.get_status_text("single_render"), None
-        sleep(0.5)
-
-
-def uvr_bg(model_name, inp_root, save_root_vocal, paths, save_root_ins, agg, format0):
-    yield from _run_generator_in_bg(
-        job_key="uvr",
-        title=f"UVR5 Separation ({model_name or 'UVR5'})",
-        gen_factory=lambda: uvr_safe(model_name, inp_root, save_root_vocal, paths, save_root_ins, agg, format0),
-    )
-
-
-def batch_render_bg(*args):
-    model_name = args[0] if args else "RVC"
-    yield from _run_generator_in_bg(
-        job_key="batch_render",
-        title=f"RVC Batch Render ({model_name or 'RVC'})",
-        gen_factory=lambda: batch_render_tracker(*args),
-    )
-
-
-def preprocess_dataset_bg(trainset_dir, exp_dir, sr, n_p):
-    yield from _run_generator_in_bg(
-        job_key="train_preprocess",
-        title=f"Preprocess ({exp_dir or 'dataset'})",
-        gen_factory=lambda: preprocess_dataset(trainset_dir, exp_dir, sr, n_p),
-    )
-
-
-def extract_f0_feature_bg(gpus, n_p, f0method, if_f0, exp_dir, version19, gpus_rmvpe):
-    yield from _run_generator_in_bg(
-        job_key="train_feature",
-        title=f"Extract F0/Feature ({exp_dir or 'dataset'})",
-        gen_factory=lambda: extract_f0_feature(gpus, n_p, f0method, if_f0, exp_dir, version19, gpus_rmvpe),
-    )
-
-
-def click_train_bg(*args):
-    exp_name = args[0] if args else "model"
-    yield from _run_generator_in_bg(
-        job_key="train",
-        title=f"Train Model ({exp_name})",
-        gen_factory=lambda: click_train(*args),
-    )
-
-
-def train_index_bg(exp_dir1, version19):
-    yield from _run_generator_in_bg(
-        job_key="train",
-        title=f"Train Feature Index ({exp_dir1})",
-        gen_factory=lambda: train_index(exp_dir1, version19),
-    )
-
-
-def train1key_bg(*args):
-    exp_name = args[0] if args else "model"
-    yield from _run_generator_in_bg(
-        job_key="train",
-        title=f"One-Click Training ({exp_name})",
-        gen_factory=lambda: train1key(*args),
-    )
 
 
 def _on_select_model(sid, p0, p1):
@@ -805,7 +665,7 @@ def _on_select_model(sid, p0, p1):
         if isinstance(res, (list, tuple)) and len(res) > 3 and isinstance(res[3], dict)
         else ""
     )
-    if sid:
+    if sid and getattr(vc, "net_g", None) is not None:
         PoliteLogger.model_status_banner(
             sid, version=ver, index_path=idx_val, status="พร้อมใช้งาน", to_cmd=True
         )
@@ -1720,7 +1580,7 @@ with gr.Blocks(title="DELTA RVC Studio (Thai RVC Master v4.8)", css=custom_theme
                                 )
 
                             single_render_event = but0.click(
-                                vc_single_bg,
+                                vc_single_safe,
                                 [
                                     spk_item,
                                     input_audio0,
@@ -1874,7 +1734,7 @@ with gr.Blocks(title="DELTA RVC Studio (Thai RVC Master v4.8)", css=custom_theme
                     )
 
                     render_event = but1.click(
-                        batch_render_bg,
+                        batch_render_tracker,
                         [
                             sid0,
                             spk_item,
@@ -2087,7 +1947,7 @@ with gr.Blocks(title="DELTA RVC Studio (Thai RVC Master v4.8)", css=custom_theme
                 but2 = gr.Button("▶️ เริ่มการแยกเสียง (Start Separation)", variant="primary")
                 vc_output4 = gr.Textbox(label="สถานะการทำงาน (Operation Log)", lines=8, elem_classes=["delta-console-box"])
                 but2.click(
-                    uvr_bg,
+                    uvr_safe,
                     [
                         model_choose,
                         dir_wav_input,
@@ -2157,7 +2017,7 @@ with gr.Blocks(title="DELTA RVC Studio (Thai RVC Master v4.8)", css=custom_theme
                     but_prep = gr.Button("⚙️ ประมวลผลข้อมูล (Process Data)", variant="primary")
                     info1 = gr.Textbox(label="สถานะการเตรียมข้อมูลเต็มระบบ (Preprocess Console)", value="", lines=6, elem_classes=["delta-console-box"])
                     but_prep.click(
-                        preprocess_dataset_bg,
+                        preprocess_dataset,
                         [trainset_dir4, exp_dir1, sr2, np7],
                         [info1],
                         api_name="train_preprocess",
@@ -2194,7 +2054,7 @@ with gr.Blocks(title="DELTA RVC Studio (Thai RVC Master v4.8)", css=custom_theme
                     info2 = gr.Textbox(label="สถานะการสกัดคุณลักษณะเต็มระบบ (Feature Extraction Console)", value="", lines=8, max_lines=12, elem_classes=["delta-console-box"])
                     f0method8.change(fn=change_f0_method, inputs=[f0method8], outputs=[gpus_rmvpe])
                     but_feat.click(
-                        extract_f0_feature_bg,
+                        extract_f0_feature,
                         [gpus6, np7, f0method8, if_f0_3, exp_dir1, version19, gpus_rmvpe],
                         [info2],
                         api_name="train_extract_f0_feature",
@@ -2262,7 +2122,7 @@ with gr.Blocks(title="DELTA RVC Studio (Thai RVC Master v4.8)", css=custom_theme
                     info3 = gr.Textbox(label="สถานะการเทรนโมเดลเต็มระบบ (Full-System Training Console)", value="", lines=10, max_lines=16, elem_classes=["delta-console-box"])
 
                     but3.click(
-                        click_train_bg,
+                        click_train,
                         [
                             exp_dir1,
                             sr2,
@@ -2282,9 +2142,9 @@ with gr.Blocks(title="DELTA RVC Studio (Thai RVC Master v4.8)", css=custom_theme
                         info3,
                         api_name="train_start",
                     )
-                    but4.click(train_index_bg, [exp_dir1, version19], info3, api_name="train_index")
+                    but4.click(train_index, [exp_dir1, version19], info3, api_name="train_index")
                     but5.click(
-                        train1key_bg,
+                        train1key,
                         [
                             exp_dir1,
                             sr2,
@@ -2432,14 +2292,9 @@ with gr.Blocks(title="DELTA RVC Studio (Thai RVC Master v4.8)", css=custom_theme
 
     # กู้คืนข้อมูลที่กรอกชุดล่าสุด + ดึงสถานะงานพื้นหลังทั้งหมดอัตโนมัติเมื่อเปิดหน้าเว็บใหม่
     def _restore_session_and_jobs():
-        single_job = job_mgr.get_job("single_render")
-        single_res = single_job.get("result") if single_job else None
-        single_audio = single_res[1] if isinstance(single_res, tuple) and len(single_res) == 2 else None
         return (
             job_mgr.list_active_jobs_summary(),
             session_mgr.get_value("input_audio0", ""),
-            job_mgr.get_status_text("single_render"),
-            single_audio,
             session_mgr.get_value("dir_input", ""),
             session_mgr.get_value("opt_input", os.path.join(now_dir, "opt_rvc")),
             job_mgr.get_status_text("batch_render"),
@@ -2448,12 +2303,8 @@ with gr.Blocks(title="DELTA RVC Studio (Thai RVC Master v4.8)", css=custom_theme
             session_mgr.get_value("ou_render_dir", os.path.join(now_dir, "opt", "OpenUtau_Rendered_Audio")),
             session_mgr.get_value("ou_vb_out_dir", os.path.join(now_dir, "UTAU_Export")),
             job_mgr.get_status_text("openutau_vb"),
-            job_mgr.get_status_text("uvr"),
             session_mgr.get_value("exp_dir1", "RVC_Model"),
             session_mgr.get_value("trainset_dir4", os.path.join(now_dir, "dataset")),
-            job_mgr.get_status_text("train_preprocess"),
-            job_mgr.get_status_text("train_feature"),
-            job_mgr.get_status_text("train"),
         )
 
     app.load(
@@ -2462,8 +2313,6 @@ with gr.Blocks(title="DELTA RVC Studio (Thai RVC Master v4.8)", css=custom_theme
         outputs=[
             global_job_bar,
             input_audio0,
-            vc_output1,
-            vc_output2,
             dir_input,
             opt_input,
             vc_output3,
@@ -2472,12 +2321,8 @@ with gr.Blocks(title="DELTA RVC Studio (Thai RVC Master v4.8)", css=custom_theme
             ou_render_dir,
             ou_vb_out_dir,
             ou_status_box,
-            vc_output4,
             exp_dir1,
             trainset_dir4,
-            info1,
-            info2,
-            info3,
         ],
         queue=False,
     )

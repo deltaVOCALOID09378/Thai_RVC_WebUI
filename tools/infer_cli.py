@@ -1,49 +1,60 @@
+# -*- coding: utf-8 -*-
 # ==============================================================================
+# 1. Date     : 20/12/2569 BE (20 December 2026 CE)
+# 2. File     : infer_cli.py
+# 3. Version  : 1.2
+# 4. Credits  : Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
+#               Original by RVC-Project
+# 5. Location : tools\infer_cli.py
+# 6. Changes  :
+#    - [v1.2] แก้บั๊ก argparse --is_half (type=bool แปลง "False" เป็น True), ตรวจ wav_opt is None
+#             ก่อนเขียนไฟล์, สร้างโฟลเดอร์ปลายทางอัตโนมัติ และปรับปลายบรรทัดเป็น LF มาตรฐาน
 # ==============================================================================
-# File: infer_cli.py
-# Path: tools\infer_cli.py
-# Description: RVC WebUI Core Module / โมดูลระบบ RVC WebUI
-# Version: 1.1
-# Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
-# [ Original by "RVC-Project" ]
-# ==============================================================================
+
 import argparse
 import os
 import sys
 
 now_dir = os.getcwd()
-sys.path.append(now_dir)
+if now_dir not in sys.path:
+    sys.path.insert(0, now_dir)
+
 from dotenv import load_dotenv
 from scipy.io import wavfile
 
 from configs.config import Config
 from infer.modules.vc.modules import VC
 
-####
-# USAGE
-#
-# In your Terminal or CMD or whatever
+
+def _str2bool(v):
+    if isinstance(v, bool):
+        return v
+    low = str(v).strip().lower()
+    if low in ("true", "1", "yes", "y", "on"):
+        return True
+    if low in ("false", "0", "no", "n", "off"):
+        return False
+    raise argparse.ArgumentTypeError(f"Invalid boolean value: {v!r}")
 
 
-def arg_parse() -> tuple:
+def arg_parse():
     parser = argparse.ArgumentParser()
     parser.add_argument("--f0up_key", type=int, default=0)
-    parser.add_argument("--input_path", type=str, help="input path")
-    parser.add_argument("--index_path", type=str, help="index path")
-    parser.add_argument("--f0method", type=str, default="harvest", help="harvest or pm")
-    parser.add_argument("--opt_path", type=str, help="opt path")
-    parser.add_argument("--model_name", type=str, help="store in assets/weight_root")
+    parser.add_argument("--input_path", type=str, required=True, help="input path")
+    parser.add_argument("--index_path", type=str, default="", help="index path")
+    parser.add_argument("--f0method", type=str, default="rmvpe", help="rmvpe, harvest, pm, crepe, fcpe")
+    parser.add_argument("--opt_path", type=str, required=True, help="opt path")
+    parser.add_argument("--model_name", type=str, required=True, help="store in assets/weights")
     parser.add_argument("--index_rate", type=float, default=0.66, help="index rate")
-    parser.add_argument("--device", type=str, help="device")
-    parser.add_argument("--is_half", type=bool, help="use half -> True")
+    parser.add_argument("--device", type=str, default=None, help="device")
+    parser.add_argument("--is_half", type=_str2bool, default=None, help="use half -> True/False")
     parser.add_argument("--filter_radius", type=int, default=3, help="filter radius")
     parser.add_argument("--resample_sr", type=int, default=0, help="resample sr")
-    parser.add_argument("--rms_mix_rate", type=float, default=1, help="rms mix rate")
+    parser.add_argument("--rms_mix_rate", type=float, default=0.25, help="rms mix rate")
     parser.add_argument("--protect", type=float, default=0.33, help="protect")
 
     args = parser.parse_args()
     sys.argv = sys.argv[:1]
-
     return args
 
 
@@ -51,11 +62,13 @@ def main():
     load_dotenv()
     args = arg_parse()
     config = Config()
-    config.device = args.device if args.device else config.device
-    config.is_half = args.is_half if args.is_half else config.is_half
+    if args.device:
+        config.device = args.device
+    if args.is_half is not None:
+        config.is_half = args.is_half
     vc = VC(config)
     vc.get_vc(args.model_name)
-    _, wav_opt = vc.vc_single(
+    info, wav_opt = vc.vc_single(
         0,
         args.input_path,
         args.f0up_key,
@@ -69,7 +82,13 @@ def main():
         args.rms_mix_rate,
         args.protect,
     )
+    if wav_opt is None:
+        raise RuntimeError(f"Inference failed: {info}")
+    out_dir = os.path.dirname(os.path.abspath(args.opt_path))
+    if out_dir:
+        os.makedirs(out_dir, exist_ok=True)
     wavfile.write(args.opt_path, wav_opt[0], wav_opt[1])
+    print(info)
 
 
 if __name__ == "__main__":

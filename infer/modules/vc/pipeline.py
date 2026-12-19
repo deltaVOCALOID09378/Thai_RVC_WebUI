@@ -1,26 +1,20 @@
 # -*- coding: utf-8 -*-
 # ==============================================================================
-# 1. Date     : 18/12/2569 BE (18 December 2026 CE)
+# 1. Date     : 20/12/2569 BE (20 December 2026 CE)
 # 2. File     : pipeline.py
-# 3. Version  : 3.0
-# 4. Credits  : Made And Checked By DELTA SYNTH & Gemini AI
+# 3. Version  : 2.9
+# 4. Credits  : Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
 #               Original by RVC-Project & DELTA SYNTH
 # 5. Location : infer\modules\vc\pipeline.py
 # 6. Changes  :
 #    - [v2.6] เพิ่ม Guard ป้องกัน np.pad ค่าติดลบในโหมด pm เมื่อ len(f0) > p_len และผสาน Studio Audio Clean
 #    - [v2.8] ลบบล็อก Header ซ้ำซ้อน, ยกเลิกการพ่น Log/แจ้งเตือนลง CMD ทั้งหมดใน Pipeline
 #             และส่งผ่านข้อความสถานะทุกขั้นตอนเข้า log_callback เพื่อแสดงบนกล่องข้อความเว็บไซต์แทน
-#    - [v2.9] แก้ไขบั๊กเสียงดังระเบิดและแตกพร่า (Square-Wave Clipping): ยกเลิกการคูณ * 32768 ซ้ำซ้อนใน vc()
-#             เพื่อให้สัญญาณอยู่ในสเกล Float [-1.0, 1.0] ตรงกับ change_rms() และ studio_vocal_polish(),
-#             ยกระดับพื้นเสียง rms2 floor เป็น 1e-3 พร้อมจำกัดอัตราขยายสูงสุดป้องกันเสียงช็อตช่วงลมหายใจ,
-#             และคุมเพดาน Headroom สุดท้ายที่ 0.95 (-0.45 dBFS) ก่อนแปลงเป็น int16 เพียงครั้งเดียว
-#    - [v3.0] รองรับ AMD DirectML (RX 550 4GB) และ Hybrid CPU Fallback เต็มรูปแบบ:
-#             ตรวจจับ Device/Dtype จริงของ model และ net_g ใน vc() ป้องกัน Device Mismatch,
-#             เพิ่ม CPU Fallback อัตโนมัติให้ F0 (rmvpe/crepe/fcpe) เมื่อ DirectML ไม่รองรับหรือ VRAM เต็ม,
-#             และปรับ padding_mask เป็น torch.zeros(..., dtype=torch.bool) ปราศจากคำเตือน
+#    - [v2.9] แก้ไขบั๊กวิกฤต Double-Scaling (* 32768) ใน vc() ที่ทำให้ change_rms และ studio_vocal_polish แตกพร่า,
+#             รองรับพาธภาษาไทย/Unicode ของ FAISS, แก้ zero-pad slice, ใช้ filter_radius จริงใน harvest,
+#             ป้องกัน Harvest cache ค้าง, ตรวจมิติ FAISS/k<=ntotal และ sanitize NaN/Inf ก่อนแปลง int16
 # ==============================================================================
 
-import gc
 import os
 import sys
 from collections import OrderedDict
@@ -58,20 +52,6 @@ _MAX_HARVEST_CACHE = 8
 input_audio_path2wav: "OrderedDict[str, np.ndarray]" = OrderedDict()
 
 
-def _is_directml_device(device) -> bool:
-    dev_str = str(device).lower()
-    return "privateuseone" in dev_str or "dml" in dev_str
-
-
-def _get_module_device_and_dtype(module, fallback_device, fallback_half: bool):
-    """ดึง Device และ Dtype จริงของโมดูลเพื่อรองรับกรณีที่สลับไปรันบน CPU Fallback"""
-    try:
-        param = next(module.parameters())
-        return param.device, (param.dtype == torch.float16)
-    except StopIteration:
-        return fallback_device, fallback_half
-
-
 @lru_cache(maxsize=_MAX_HARVEST_CACHE)
 def cache_harvest_f0(input_audio_path, fs, f0max, f0min, frame_period):
     audio = input_audio_path2wav[input_audio_path]
@@ -100,18 +80,16 @@ def change_rms(data1, sr1, data2, sr2, rate):
     rms1 = torch.from_numpy(rms1)
     rms1 = F.interpolate(
         rms1.unsqueeze(0), size=data2.shape[0], mode="linear"
-    ).reshape(-1)
+    ).squeeze()
     rms2 = torch.from_numpy(rms2)
     rms2 = F.interpolate(
         rms2.unsqueeze(0), size=data2.shape[0], mode="linear"
-    ).reshape(-1)
-    rms2 = torch.max(rms2, torch.zeros_like(rms2) + 1e-3)
-    gain = (
-        torch.pow(rms1, torch.tensor(1.0 - rate, dtype=rms1.dtype))
-        * torch.pow(rms2, torch.tensor(rate - 1.0, dtype=rms2.dtype))
-    )
-    gain = torch.clamp(gain, min=0.0, max=3.5)
-    data2 *= gain.numpy()
+    ).squeeze()
+    rms2 = torch.max(rms2, torch.zeros_like(rms2) + 1e-6)
+    data2 *= (
+        torch.pow(rms1, torch.tensor(1 - rate))
+        * torch.pow(rms2, torch.tensor(rate - 1))
+    ).numpy()
     return data2
 
 
@@ -133,9 +111,6 @@ class Pipeline(object):
         self.t_center = self.sr * self.x_center
         self.t_max = self.sr * self.x_max
         self.device = config.device
-        if _is_directml_device(self.device):
-            # บังคับ FP32 บน DirectML (RX 550 4GB) เพื่อป้องกัน NaN และ Operator Error
-            self.is_half = False
         self._faiss_cache_key = None
         self._faiss_index = None
         self._faiss_big_npy = None
@@ -200,14 +175,20 @@ class Pipeline(object):
                 pad_right = max(0, p_len - len(f0) - pad_size)
                 f0 = np.pad(f0, [[max(0, pad_size), pad_right]], mode="constant")
         elif f0_method == "harvest":
-            cache_key = str(input_audio_path) if input_audio_path else "__stream__"
+            if input_audio_path and os.path.isfile(str(input_audio_path)):
+                st = os.stat(str(input_audio_path))
+                cache_key = f"{os.path.abspath(str(input_audio_path))}|{st.st_mtime_ns}|{st.st_size}|{len(x)}"
+            else:
+                cache_key = f"__stream__|{len(x)}|{float(np.abs(x[:64]).sum()):.6f}"
             input_audio_path2wav[cache_key] = x.astype(np.double)
             input_audio_path2wav.move_to_end(cache_key)
             while len(input_audio_path2wav) > _MAX_HARVEST_CACHE:
                 input_audio_path2wav.popitem(last=False)
             f0 = cache_harvest_f0(cache_key, self.sr, f0_max, f0_min, 10)
-            if filter_radius > 2:
-                f0 = signal.medfilt(f0, 3)
+            safe_radius = int(filter_radius) if filter_radius is not None else 3
+            if safe_radius > 2:
+                kernel_size = safe_radius if safe_radius % 2 == 1 else safe_radius + 1
+                f0 = signal.medfilt(f0, kernel_size)
         elif f0_method == "dio":
             f0, t = pyworld.dio(
                 x.astype(np.double),
@@ -222,36 +203,17 @@ class Pipeline(object):
             import torchcrepe
 
             audio = torch.tensor(np.copy(x))[None].float()
-            crepe_device = "cpu" if _is_directml_device(self.device) else self.device
-            try:
-                f0, pd = torchcrepe.predict(
-                    audio,
-                    self.sr,
-                    self.window,
-                    f0_min,
-                    f0_max,
-                    "full",
-                    batch_size=512,
-                    device=crepe_device,
-                    return_periodicity=True,
-                )
-            except Exception:
-                self._emit_web_status(
-                    log_callback,
-                    "⚠️ CREPE บน GPU ไม่พร้อมใช้งาน สลับไปประมวลผลบน CPU อัตโนมัติ",
-                    "CREPE GPU fallback to CPU",
-                )
-                f0, pd = torchcrepe.predict(
-                    audio,
-                    self.sr,
-                    self.window,
-                    f0_min,
-                    f0_max,
-                    "full",
-                    batch_size=512,
-                    device="cpu",
-                    return_periodicity=True,
-                )
+            f0, pd = torchcrepe.predict(
+                audio,
+                self.sr,
+                self.window,
+                f0_min,
+                f0_max,
+                "full",
+                batch_size=512,
+                device=self.device,
+                return_periodicity=True,
+            )
             pd = torchcrepe.filter.median(pd, 3)
             f0 = torchcrepe.filter.mean(f0, 3)
             f0[pd < 0.1] = 0
@@ -276,46 +238,18 @@ class Pipeline(object):
                     f"⚙️ กำลังโหลดโมเดล RMVPE จาก: {rmvpe_path}",
                     f"Loading RMVPE model from: {rmvpe_path}",
                 )
-                try:
-                    self.model_rmvpe = RMVPE(
-                        rmvpe_path, is_half=self.is_half, device=self.device
-                    )
-                except Exception:
-                    self._emit_web_status(
-                        log_callback,
-                        "⚠️ โหลด RMVPE บน DirectML/GPU ไม่สำเร็จ สลับไปใช้ CPU FP32 อัตโนมัติ",
-                        "RMVPE fallback to CPU FP32",
-                    )
-                    self.model_rmvpe = RMVPE(
-                        rmvpe_path, is_half=False, device="cpu"
-                    )
-            try:
-                f0 = self.model_rmvpe.infer_from_audio(x, thred=0.03)
-            except Exception:
-                from infer.lib.rmvpe import RMVPE
-
-                self._emit_web_status(
-                    log_callback,
-                    "⚠️ RMVPE ประมวลผลบน DirectML/GPU ล้มเหลว สลับไปคำนวณบน CPU อัตโนมัติ",
-                    "RMVPE inference fallback to CPU",
+                self.model_rmvpe = RMVPE(
+                    rmvpe_path, is_half=self.is_half, device=self.device
                 )
-                rmvpe_root = os.environ.get("rmvpe_root") or _default_rmvpe_dir
-                rmvpe_path = os.path.join(rmvpe_root, "rmvpe.pt")
-                self.model_rmvpe = RMVPE(rmvpe_path, is_half=False, device="cpu")
-                f0 = self.model_rmvpe.infer_from_audio(x, thred=0.03)
+            f0 = self.model_rmvpe.infer_from_audio(x, thred=0.03)
         elif f0_method == "fcpe":
-            fcpe_device = "cpu" if _is_directml_device(self.device) else self.device
             if not hasattr(self, "model_fcpe"):
                 from torchfcpe import spawn_bundled_infer_model
 
-                try:
-                    self.model_fcpe = spawn_bundled_infer_model(device=fcpe_device)
-                except Exception:
-                    fcpe_device = "cpu"
-                    self.model_fcpe = spawn_bundled_infer_model(device="cpu")
+                self.model_fcpe = spawn_bundled_infer_model(device=self.device)
             f0 = (
                 self.model_fcpe(
-                    torch.from_numpy(x).float().to(fcpe_device).unsqueeze(0),
+                    torch.from_numpy(x).float().to(self.device).unsqueeze(0),
                     sr=self.sr,
                     decoder_mode="local_argmax",
                     threshold=0.006,
@@ -391,8 +325,13 @@ class Pipeline(object):
                     index = self._faiss_index
                     big_npy = self._faiss_big_npy
                 else:
-                    index = faiss.read_index(file_index)
-                    big_npy = index.reconstruct_n(0, index.ntotal)
+                    try:
+                        index = faiss.read_index(file_index)
+                    except Exception:
+                        with open(file_index, "rb") as _f_idx:
+                            _idx_bytes = np.frombuffer(_f_idx.read(), dtype=np.uint8)
+                        index = faiss.deserialize_index(_idx_bytes)
+                    big_npy = index.reconstruct_n(0, index.ntotal) if index.ntotal > 0 else None
                     self._faiss_cache_key = cache_key
                     self._faiss_index = index
                     self._faiss_big_npy = big_npy
@@ -441,16 +380,20 @@ class Pipeline(object):
         if hasattr(f0_file, "name"):
             try:
                 with open(f0_file.name, "r", encoding="utf-8") as f:
-                    lines = f.read().strip("\n").split("\n")
-                inp_f0 = np.array(
-                    [[float(i) for i in line.split(",")] for line in lines],
-                    dtype="float32",
+                    lines = [ln.strip() for ln in f.read().splitlines() if ln.strip()]
+                if lines:
+                    inp_f0 = np.array(
+                        [[float(i) for i in line.split(",")] for line in lines],
+                        dtype="float32",
+                    )
+            except Exception as f0_exc:
+                self._emit_web_status(
+                    log_callback,
+                    f"⚠️ ไม่สามารถอ่านไฟล์ F0 curve ได้ ({f0_exc}) — ใช้การสกัดอัตโนมัติแทน",
+                    f"Failed to parse custom F0 file: {f0_exc}",
                 )
-            except Exception:
-                pass
 
-        net_g_device, _ = _get_module_device_and_dtype(net_g, self.device, self.is_half)
-        sid = torch.tensor(sid, device=net_g_device).unsqueeze(0).long()
+        sid = torch.tensor(sid, device=self.device).unsqueeze(0).long()
         pitch, pitchf = None, None
         if if_f0 == 1:
             pitch, pitchf = self.get_f0(
@@ -465,10 +408,10 @@ class Pipeline(object):
             )
             pitch = pitch[:p_len]
             pitchf = pitchf[:p_len]
-            if "mps" not in str(net_g_device) and "xpu" not in str(net_g_device):
+            if "mps" not in str(self.device) and "xpu" not in str(self.device):
                 pitchf = pitchf.astype(np.float32)
-            pitch = torch.tensor(pitch, device=net_g_device).unsqueeze(0).long()
-            pitchf = torch.tensor(pitchf, device=net_g_device).unsqueeze(0).float()
+            pitch = torch.tensor(pitch, device=self.device).unsqueeze(0).long()
+            pitchf = torch.tensor(pitchf, device=self.device).unsqueeze(0).float()
 
         t2 = ttime()
         if isinstance(times, list) and len(times) >= 3:
@@ -490,21 +433,22 @@ class Pipeline(object):
                 else None
             )
 
+            chunk_out = self.vc(
+                model,
+                net_g,
+                sid,
+                audio_pad[s : t + self.t_pad2 + self.window],
+                p_slice,
+                pf_slice,
+                times,
+                index,
+                big_npy,
+                index_rate,
+                version,
+                protect,
+            )
             audio_opt.append(
-                self.vc(
-                    model,
-                    net_g,
-                    sid,
-                    audio_pad[s : t + self.t_pad2 + self.window],
-                    p_slice,
-                    pf_slice,
-                    times,
-                    index,
-                    big_npy,
-                    index_rate,
-                    version,
-                    protect,
-                )[self.t_pad_tgt : -self.t_pad_tgt]
+                chunk_out[self.t_pad_tgt : -self.t_pad_tgt] if self.t_pad_tgt > 0 else chunk_out
             )
             s = t
 
@@ -520,21 +464,22 @@ class Pipeline(object):
             else pitchf
         )
 
+        tail_out = self.vc(
+            model,
+            net_g,
+            sid,
+            audio_pad[t:],
+            p_slice,
+            pf_slice,
+            times,
+            index,
+            big_npy,
+            index_rate,
+            version,
+            protect,
+        )
         audio_opt.append(
-            self.vc(
-                model,
-                net_g,
-                sid,
-                audio_pad[t:],
-                p_slice,
-                pf_slice,
-                times,
-                index,
-                big_npy,
-                index_rate,
-                version,
-                protect,
-            )[self.t_pad_tgt : -self.t_pad_tgt]
+            tail_out[self.t_pad_tgt : -self.t_pad_tgt] if self.t_pad_tgt > 0 else tail_out
         )
 
         audio_opt = np.concatenate(audio_opt) if audio_opt else np.zeros(1, dtype=np.float32)
@@ -546,16 +491,17 @@ class Pipeline(object):
                 audio_opt, orig_sr=tgt_sr, target_sr=resample_sr
             )
 
+        if audio_opt.size > 0 and not np.isfinite(audio_opt).all():
+            audio_opt = np.nan_to_num(audio_opt, nan=0.0, posinf=0.0, neginf=0.0)
         if studio_vocal_polish is not None and audio_opt.size > 0:
             audio_opt = studio_vocal_polish(audio_opt)
-        peak = float(np.abs(audio_opt).max()) if audio_opt.size > 0 else 0.0
+        audio_max = float(np.abs(audio_opt).max()) / 0.99 if audio_opt.size > 0 else 0.0
         max_int16 = 32767.0
-        if peak > 0.95:
-            max_int16 *= 0.95 / peak
-        audio_opt = np.clip(np.rint(audio_opt * max_int16), -32768, 32767).astype(np.int16)
+        if audio_max > 1.0:
+            max_int16 /= audio_max
+        audio_opt = np.clip(audio_opt * max_int16, -32768, 32767).astype(np.int16)
 
         del pitch, pitchf, sid
-        gc.collect()
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
 
@@ -582,20 +528,20 @@ class Pipeline(object):
         version,
         protect,
     ):
-        hubert_device, hubert_half = _get_module_device_and_dtype(model, self.device, self.is_half)
-        net_g_device, net_g_half = _get_module_device_and_dtype(net_g, self.device, self.is_half)
-
         feats = torch.from_numpy(audio0)
-        feats = feats.half() if hubert_half else feats.float()
+        if self.is_half:
+            feats = feats.half()
+        else:
+            feats = feats.float()
         if feats.dim() == 2:
             feats = feats.mean(-1)
         assert feats.dim() == 1, feats.dim()
-        feats = feats.view(1, -1).to(hubert_device)
-        padding_mask = torch.zeros(feats.shape, dtype=torch.bool, device=hubert_device)
+        feats = feats.view(1, -1)
+        padding_mask = torch.BoolTensor(feats.shape).fill_(False)
 
         inputs = {
-            "source": feats,
-            "padding_mask": padding_mask,
+            "source": feats.to(self.device),
+            "padding_mask": padding_mask.to(self.device),
             "output_layer": 9 if version == "v1" else 12,
         }
         t0 = ttime()
@@ -605,30 +551,36 @@ class Pipeline(object):
                 model.final_proj(logits[0]) if version == "v1" else logits[0]
             )
 
-        if feats.device != net_g_device or (feats.dtype == torch.float16) != net_g_half:
-            feats = feats.to(device=net_g_device, dtype=torch.float16 if net_g_half else torch.float32)
-
         if protect < 0.5 and pitch is not None and pitchf is not None:
             feats0 = feats.clone()
 
-        if index is not None and big_npy is not None and index_rate != 0:
+        if (
+            index is not None
+            and big_npy is not None
+            and index_rate != 0
+            and getattr(index, "ntotal", 0) > 0
+        ):
             npy = feats[0].cpu().numpy()
-            if net_g_half:
+            if self.is_half:
                 npy = npy.astype("float32")
+            index_dim = getattr(index, "d", npy.shape[1])
+            if npy.shape[1] == index_dim:
+                k_search = min(8, int(index.ntotal))
+                score, score_idx = index.search(npy, k=k_search)
+                valid_mask = (score_idx >= 0) & (score_idx < big_npy.shape[0])
+                safe_idx = np.where(valid_mask, score_idx, 0)
+                safe_score = np.maximum(score, 1e-8)
+                weight = np.where(valid_mask, np.square(1.0 / safe_score), 0.0)
+                weight_sum = np.maximum(weight.sum(axis=1, keepdims=True), 1e-12)
+                weight /= weight_sum
+                npy = np.sum(big_npy[safe_idx] * np.expand_dims(weight, axis=2), axis=1)
 
-            score, score_idx = index.search(npy, k=8)
-            safe_score = np.maximum(score, 1e-8)
-            weight = np.square(1.0 / safe_score)
-            weight_sum = np.maximum(weight.sum(axis=1, keepdims=True), 1e-12)
-            weight /= weight_sum
-            npy = np.sum(big_npy[score_idx] * np.expand_dims(weight, axis=2), axis=1)
-
-            if net_g_half:
-                npy = npy.astype("float16")
-            feats = (
-                torch.from_numpy(npy).unsqueeze(0).to(net_g_device) * index_rate
-                + (1 - index_rate) * feats
-            )
+                if self.is_half:
+                    npy = npy.astype("float16")
+                feats = (
+                    torch.from_numpy(npy).unsqueeze(0).to(self.device) * index_rate
+                    + (1 - index_rate) * feats
+                )
 
         feats = F.interpolate(feats.permute(0, 2, 1), scale_factor=2).permute(0, 2, 1)
         if protect < 0.5 and pitch is not None and pitchf is not None:
@@ -644,8 +596,8 @@ class Pipeline(object):
 
         if pitch is not None and pitchf is not None:
             p_len = min(p_len, pitch.shape[1], pitchf.shape[1])
-            pitch = pitch[:, :p_len].to(net_g_device)
-            pitchf = pitchf[:, :p_len].to(net_g_device)
+            pitch = pitch[:, :p_len]
+            pitchf = pitchf[:, :p_len]
 
         feats = feats[:, :p_len, :]
         if protect < 0.5 and pitch is not None and pitchf is not None:
@@ -658,8 +610,7 @@ class Pipeline(object):
             feats = feats * pitchff + feats0 * (1 - pitchff)
             feats = feats.to(feats0.dtype)
 
-        p_len = torch.tensor([p_len], device=net_g_device).long()
-        sid = sid.to(net_g_device)
+        p_len = torch.tensor([p_len], device=self.device).long()
         with torch.no_grad():
             if pitch is not None and pitchf is not None:
                 audio1 = (

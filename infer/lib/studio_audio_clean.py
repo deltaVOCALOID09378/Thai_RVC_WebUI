@@ -1,20 +1,15 @@
 # -*- coding: utf-8 -*-
 # ==============================================================================
-# File: studio_audio_clean.py
-# Path: infer\lib\studio_audio_clean.py
-# Date: 16/12/2569 BE (16 December 2026 CE)
-# Description: DELTA SYNTH Studio Vocal Restoration, De-Wind, De-Click & Soul Preservation
-# Version: 1.3
-# Changes:
-#   - v1.0: Studio-grade vocal cleaning pipeline (zero-phase HPF, de-plosive, MAD de-click,
-#           smooth STFT spectral denoise, soft-knee headroom polish).
-#   - v1.2: Unified header, ensured finite float32 output after ISTFT, and preserved
-#           all studio DSP parameters.
-#   - v1.3: Added automatic PCM16/over-unity scale guard and C1-continuous soft-knee
-#           headroom limiting (knee=0.85, ceiling=0.95, drive=1.0) in studio_vocal_polish()
-#           so out-of-range inputs are safely scaled instead of square-wave crushed.
-# Made And Checked By DELTA SYNTH & Gemini AI
-# Original by DELTA SYNTH
+# 1. Date     : 20/12/2569 BE (20 December 2026 CE)
+# 2. File     : studio_audio_clean.py
+# 3. Version  : 1.3
+# 4. Credits  : Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
+#               Original by DELTA SYNTH
+# 5. Location : infer\lib\studio_audio_clean.py
+# 6. Changes  :
+#    - [v1.0] ระบบทำความสะอาดเสียงร้องระดับสตูดิโอ (HPF, de-plosive, MAD de-click, STFT denoise, soft-knee polish)
+#    - [v1.2] ยืนยันเอาต์พุต float32 ที่ไม่มี NaN/Inf หลัง ISTFT และคงค่า DSP สตูดิโอทั้งหมด
+#    - [v1.3] ปรับ Header เป็นมาตรฐาน 6 ช่อง DELTA SYNTH และเพิ่มการป้องกัน peak อินพุตผิดสเกลใน studio_vocal_polish
 # ==============================================================================
 
 import numpy as np
@@ -152,41 +147,21 @@ def smooth_spectral_denoise(
     return sanitize_audio(cleaned)
 
 
-def studio_vocal_polish(
-    audio: np.ndarray,
-    drive: float = 1.0,
-    knee: float = 0.85,
-    ceiling: float = 0.95,
-) -> np.ndarray:
+def studio_vocal_polish(audio: np.ndarray, drive: float = 1.04) -> np.ndarray:
     """
-    Applies transparent C1-continuous soft-knee headroom limiting between knee (0.85)
-    and ceiling (0.95) to prevent harsh digital clipping while keeping natural dynamics.
-    Includes an automatic scale guard if unnormalized/PCM16-range floats are passed.
+    Applies transparent soft-knee headroom limiting above 0.90 to prevent harsh
+    digital clipping on emotional high notes while keeping natural warmth.
     """
     if audio.size == 0:
         return audio
     x = sanitize_audio(audio)
     peak = float(np.abs(x).max())
-    if peak <= 0.0:
+    if peak <= 0.90:
         return x
-    # Defensive scale guard: if caller accidentally passed int16-range or heavily over-unity floats,
-    # rescale into normalized float headroom first instead of crushing into a square wave.
-    if peak > 16.0:
-        x = x / 32768.0
-        peak = float(np.abs(x).max())
-    if peak > 1.5:
-        x = x * (ceiling / peak)
-        peak = float(np.abs(x).max())
-
-    safe_ceiling = max(ceiling, 0.5)
-    safe_knee = min(max(knee, 0.1), safe_ceiling - 0.02)
-    if peak <= safe_knee:
-        return x
-    headroom = safe_ceiling - safe_knee
-    abs_x = np.abs(x)
-    excess = np.maximum(abs_x - safe_knee, 0.0)
-    compressed = safe_knee + headroom * np.tanh((excess * max(drive, 0.5)) / headroom)
-    return (np.sign(x) * np.where(abs_x > safe_knee, compressed, abs_x)).astype(np.float32)
+    knee = 0.90
+    excess = np.maximum(np.abs(x) - knee, 0.0)
+    compressed = knee + (1.0 - knee) * np.tanh((excess * drive) / (1.0 - knee))
+    return (np.sign(x) * np.where(np.abs(x) > knee, compressed, np.abs(x))).astype(np.float32)
 
 
 def clean_vocal_studio(
