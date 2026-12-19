@@ -89,6 +89,11 @@
 #### ตัวอย่างคำสั่งติดตั้งสำหรับ NVIDIA RTX 50 Series (CUDA 12.8)
 ```bash
 python -m pip install torch==2.7.1+cu128 torchaudio==2.7.1+cu128 \
+
+กรณีศึกษา,ตัวอย่างชื่อการทดลอง,Sample Rate,Version,Batch Size,Save Freq,Total Epochs,สเปกเครื่องที่แนะนำ
+เคส A: มาตรฐานเสียงไทย,KochujangAI_v3,40k,v2,6,40,200,NVIDIA VRAM 6–8 GB
+เคส B: เครื่องประหยัดทรัพยากร,Andromeda_CPU,40k,v2,2,25,150,CPU หรือ GPU VRAM 4 GB
+เคส C: คุณภาพสตูดิโอสูงสุด,DeltaVocal_48k,48k,v2,8,50,300,NVIDIA VRAM 12 GB ขึ้นไป
   --index-url [https://download.pytorch.org/whl/cu128](https://download.pytorch.org/whl/cu128) \
   --extra-index-url [https://pypi.org/simple](https://pypi.org/simple)
 python -m pip install -r requirments_cu128_py312.txt
