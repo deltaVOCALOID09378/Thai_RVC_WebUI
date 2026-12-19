@@ -1,0 +1,67 @@
+================================================================================
+Thai RVC WebUI - Edit & Stabilization History
+Date: 01/12/2026 (01 December 2026)
+Version: 1.02.01
+Standard: DELTA SYNTH (Preserve -> Strengthen -> Optimize -> Verify)
+================================================================================
+
+1. Embedded Python Runtime & Dependencies
+   - Aligned runtime\python.exe packages: numpy==1.26.4, ml_dtypes==0.5.4,
+     httpx==0.24.1, lightning==2.3.3, pytorch-lightning==2.3.3,
+     torchmetrics==1.9.0, setuptools==69.5.1.
+   - Updated requirements.txt (v2.2), Start-The-Program.bat (v2.3),
+     Install-File.bat (v2.3), DiffSinger\Install_DiffSinger_Tools.bat (v1.3).
+
+2. Hardware Detection & DirectML Fallback
+   - configs\config.py (v1.5): Verified DirectML device availability before
+     hooking and reset self.dml = False when falling back to CPU.
+
+3. WebUI Balancing, Responsiveness & Data Safety
+   - Program.py (v3.6):
+     * Added CPU thread balancing (OPENBLAS_NUM_THREADS=1, torch.set_num_threads).
+     * Fixed batch_render_tracker() O(N^2) log growth using incremental line diff.
+     * Replaced destructive os.remove() in clean_dataset_folder() with safe
+       read-only counting; fixed inverted preprocess_per calculation.
+     * Added subprocess exit-code checks in preprocess, extract, and train.
+     * Set CPU-safe defaults (batch_size=2, if_cache_gpu17=No, gpus_rmvpe=gpus).
+     * Added queue=False to Clear VRAM, Refresh, and Cancel buttons; reduced
+       app.queue(concurrency_count=4, max_size=64).
+     * Fixed SyntaxWarning on backslash path example in User Guide Markdown.
+
+4. VC Inference & Audio I/O
+   - infer\lib\audio.py (v1.4): Fixed tuple fallback target_sr=sr.
+   - infer\modules\vc\utils.py (v1.5): Normalized index paths to forward slashes;
+     added missing HuBERT file guard.
+   - infer\modules\vc\pipeline.py (v2.4): Lazy-imported torchcrepe, bounded
+     harvest cache (max 8), cached FAISS index per file+mtime, vectorized
+     audio_sum via np.cumsum, guarded short audio filtfilt & FAISS zero-score
+     division, added safe int16 clipping.
+   - infer\modules\vc\modules.py (v1.6): Added threading.RLock(), freed prior
+     model before loading new checkpoint, computed protect updates after
+     self.if_f0 update, guarded empty opt_root in vc_multi.
+
+5. UVR5 Separation & Librosa 0.10 Compatibility
+   - infer\modules\uvr5\modules.py (v1.3), preprocess.py (v1.3), mdxnet.py (v1.3),
+     infer\lib\uvr5_pack\lib_v5\spec_utils.py:
+     * Migrated positional librosa.load/resample/stft calls to keyword args.
+     * Replaced unquoted os.system("ffmpeg ...") with subprocess.run([...]).
+     * Removed global variable race in wave_to_spectrogram_mt /
+       spectrogram_to_wave_mt; added weights_only=False and int16 clipping.
+
+6. RVC Training Pipeline & Utilities
+   - Created infer\modules\train\rvc_train_utils.py (v1.3) with Windows gloo
+     DDP backend, safe checkpoint loading, and CPU cache guard.
+   - infer\modules\train\train.py (v2.5): Used hps.total_epoch, disabled fp16
+     on CPU, bypassed DDP/spawn for single-process runs, tuned Windows
+     DataLoader workers, removed unpicklable logger from mp.Process args.
+   - infer\lib\train\utils.py (v1.3): Fixed Matplotlib 3.11 tostring_rgb()
+     crash using buffer_rgba(); added UTF-8 FileHandler encoding.
+   - Fixed preprocess.py (v2.5), extract_f0_rmvpe.py (v2.4), extract_f0_print.py
+     (v2.4), extract_f0_rmvpe_dml.py (v2.3), extract_feature_print.py (v2.4),
+     process_ckpt.py (v1.3), and infer\modules\onnx\export.py (v2.3).
+
+7. Workspace Hygiene & Archiving
+   - Moved tabs-faq.py, recovery_requirements.txt, dotnet-sdk-11.0.100-win-x64.exe,
+     and infer\modules\train\New\ to AI_Agent_Commands_And_Archive\Unused_Files\.
+   - Cleaned __pycache__ (outside runtime) and TEMP; synced updated files to
+     D:\Program Developing\Thai_RVC_WebUI.

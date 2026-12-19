@@ -1,0 +1,37 @@
+// File: .vscode/launch.json | Version: 1.1
+// Made And Checked By DELTA SYNTH & Gemini AI
+// Original by ท่านเดลต้า
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Thai RVC WebUI (Program.py)",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/Program.py",
+            "python": "${workspaceFolder}/runtime/python.exe",
+            "args": [
+                "--pycmd",
+                "${workspaceFolder}/runtime/python.exe",
+                "--port",
+                "9378"
+            ],
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal",
+            "justMyCode": false,
+            "env": {
+                "PYTHONUTF8": "1",
+                "PYTHONIOENCODING": "utf-8",
+                "PYTHONUNBUFFERED": "1",
+                "PYTHONPATH": "${workspaceFolder};${workspaceFolder}/infer",
+                "NO_PROXY": "localhost,127.0.0.1,0.0.0.0,::1",
+                "no_proxy": "localhost,127.0.0.1,0.0.0.0,::1",
+                "GRADIO_ANALYTICS_ENABLED": "False",
+                "weight_root": "${workspaceFolder}/assets/weights",
+                "index_root": "${workspaceFolder}/logs",
+                "weight_uvr5_root": "${workspaceFolder}/assets/uvr5_weights",
+                "rmvpe_root": "${workspaceFolder}/assets/rmvpe"
+            }
+        }
+    ]
+}

@@ -1,0 +1,92 @@
+// File: .vscode/settings.json | Version: 1.0
+// Made And Checked By DELTA SYNTH & Gemini AI
+// Original by ท่านเดลต้า
+{
+    // =========================================================================
+    // Preserved Original Workspace Settings (AI Chat, Sandbox & MCP)
+    // =========================================================================
+    "chat.agent.sandbox.fileSystem.userConfiguredPaths": {},
+    "chat.agent.sandbox.network.allowLocalNetwork": true,
+    "python.analysis.languageServerMode": "default",
+    "chat.agent.sandbox.enabled": "on",
+    "chat.agent.sandbox.mcpServers": false,
+    "inlineChat.affordance": "editor",
+    "chat.mcp.collisionBehavior": "suffix",
+    "chat.mcp.discovery.enabled": {
+        "claude-desktop": true,
+        "cursor-global": true
+    },
+    "chat.mcp.gallery.enabled": true,
+    "inlineChat.notebookAgent": true,
+    "chat.editor.wordWrap": "on",
+    "chat.disableAIFeatures": false,
+    // =========================================================================
+    // Thai Language, UTF-8 & AGENTS.md Integration
+    // =========================================================================
+    "chat.localeOverride": "th",
+    "chat.useAgentsMdFile": true,
+    "chat.useNestedAgentsMdFiles": true,
+    "files.encoding": "utf8",
+    "files.autoGuessEncoding": false,
+    "editor.unicodeHighlight.nonBasicASCII": false,
+    "editor.unicodeHighlight.ambiguousCharacters": false,
+    // =========================================================================
+    // Thai RVC Bundled Python Runtime & Read-Only Guard
+    // =========================================================================
+    "python.defaultInterpreterPath": "${workspaceFolder}/runtime/python.exe",
+    "python.terminal.activateEnvironment": false,
+    "python.analysis.extraPaths": [
+        "${workspaceFolder}",
+        "${workspaceFolder}/infer"
+    ],
+    "python.analysis.excludeLibraryDiagnostics": true,
+    "python.analysis.exclude": [
+        "**/runtime/**",
+        "**/assets/**",
+        "**/logs/**",
+        "**/TEMP/**",
+        "**/Output/**",
+        "**/Packed_Voicebanks/**",
+        "**/__pycache__/**"
+    ],
+    "files.readonlyInclude": {
+        "runtime/**": true
+    },
+    // =========================================================================
+    // Performance: Exclude Heavy Audio/Model/Runtime Folders from Watcher & Search
+    // =========================================================================
+    "files.watcherExclude": {
+        "**/runtime/**": true,
+        "**/assets/**": true,
+        "**/logs/**": true,
+        "**/TEMP/**": true,
+        "**/Output/**": true,
+        "**/Packed_Voicebanks/**": true,
+        "**/__pycache__/**": true
+    },
+    "search.exclude": {
+        "**/runtime": true,
+        "**/assets": true,
+        "**/logs": true,
+        "**/TEMP": true,
+        "**/Output": true,
+        "**/Packed_Voicebanks": true,
+        "**/__pycache__": true
+    },
+    // =========================================================================
+    // Terminal Environment Variables for Thai RVC (Port 9378)
+    // =========================================================================
+    "terminal.integrated.env.windows": {
+        "PYTHONUTF8": "1",
+        "PYTHONIOENCODING": "utf-8",
+        "PYTHONUNBUFFERED": "1",
+        "NO_PROXY": "localhost,127.0.0.1,0.0.0.0",
+        "no_proxy": "localhost,127.0.0.1,0.0.0.0",
+        "GRADIO_ANALYTICS_ENABLED": "False",
+        "weight_root": "${workspaceFolder}/assets/weights",
+        "index_root": "${workspaceFolder}/logs",
+        "weight_uvr5_root": "${workspaceFolder}/assets/uvr5_weights",
+        "rmvpe_root": "${workspaceFolder}/assets/rmvpe"
+    },
+    "vertexAiChat.projectId": "gen-lang-client-0577297254"
+}

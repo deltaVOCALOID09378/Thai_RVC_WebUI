@@ -1,0 +1,100 @@
+# My_Mapping — แผนที่โครงสร้างโปรเจกต์
+
+- **โปรเจกต์:** Thai_RVC_WebUI (My Computer (2)\Thai_RVC_WebUI)
+- **อัปเดตล่าสุด:** 20-12-2026 เวลา 04:14 น.
+- **อ้างอิงแบบแผนจาก:** AGENTS.md (v6.0), About-Project.md (v7.0), SPARK_THAI_RVC_BLUEPRINT.md (v3.4.0)
+- **ไฟล์ในขอบเขตชุดอัปเดต:** 24 ไฟล์ | สแกนครบ 24/24 (100%) | ยกเว้น 6 พื้นที่พิเศษ (ดูหัวข้อ 5)
+
+## 1. โครงสร้างโฟลเดอร์ (Directory Tree)
+```text
+Thai_RVC_WebUI/                         # [Active Sync] Google Drive > My Computer (2) > Thai_RVC_WebUI
+├── AGENTS.md                           # มาตรฐานแม่บทการพัฒนาและตรวจสอบคุณภาพ (v6.0)
+├── About-Project.md                    # แผนแม่บทและทะเบียนซอร์สโค้ดหลัก (v7.0)
+├── My_Mapping.md                       # แผนที่โครงสร้างโปรเจกต์และทะเบียนไฟล์ (v1.0)
+├── Handoff.md                          # บันทึกสถานะส่งต่องานล่าสุด (v1.0)
+├── SPARK_THAI_RVC_BLUEPRINT.md         # พิมพ์เขียวสถาปัตยกรรมและแผนผังซิงค์ (v3.4.0)
+├── .gitignore                          # กฎกรองไฟล์ขยะ แคช ไบนารี และความลับ (v2.7.0)
+├── Start-The-Program.bat               # ตัวเปิดโปรแกรมหลักผ่าน runtime\python.exe (v3.0)
+├── Sync_Project_From_Drive.bat         # สคริปต์ซิงค์จาก My Computer (2) (v1.2)
+├── Update_From_Drive.bat               # ตัวดึงอัปเดตอัตโนมัติพร้อม AST Check (v1.3.0)
+├── run_thai_finetune.bat               # ตัวเรียก Fine-Tune ภาษาไทย (v1.1)
+├── run_thai_finetune.py                # ไปป์ไลน์ Fine-Tune ภาษาไทยครบวงจร (v1.3)
+├── utils.py                            # ระบบ Log, Hardware Guard และ Exception Handler (v3.4)
+├── infer/
+│   ├── modules/train/
+│   │   ├── train.py                    # ลูปฝึกสอน RVC หลัก + Pretrain v1/v2 Guard (v3.3)
+│   │   ├── rvc_train_utils.py          # Checkpoint & Smart Pretrain Loader (v2.0)
+│   │   ├── preprocess.py               # เตรียมชุดข้อมูลเสียง WAV + กรองไฟล์ขยะ (v3.3)
+│   │   ├── extract_feature_print.py    # สกัดเวกเตอร์ HuBERT/ContentVec (v3.0)
+│   │   └── extract/
+│   │       ├── extract_f0_print.py     # สกัด Pitch F0 Multi-Method (v2.7)
+│   │       ├── extract_f0_rmvpe.py     # สกัด F0 RMVPE (CUDA/CPU) (v2.7)
+│   │       └── extract_f0_rmvpe_dml.py # สกัด F0 RMVPE (AMD DirectML) (v2.6)
+│   └── lib/train/
+│       ├── data_utils.py               # Dataset Loader & Bucket Sampler (v1.4)
+│       ├── utils.py                    # HParams & Training Helpers (v1.6)
+│       ├── losses.py                   # Generator/Discriminator/KL Losses (v1.4)
+│       ├── mel_processing.py           # STFT & Mel-Spectrogram Pipeline (v1.4)
+│       └── process_ckpt.py             # ส่งออกน้ำหนักโมเดล .pth (v1.5)
+├── tools/                              # เครื่องมือเสริม (export_onnx.py, infer_cli.py ฯลฯ)
+├── history/                            # บันทึกประวัติการทำงานตามมาตรฐาน save-and-summary
+└── runtime/                            # [Read-only] Embedded Python 3.12.10 ห้ามแก้ไข
+```
+
+## 2. ทะเบียนไฟล์ (File Registry)
+| Path | ประเภท | หน้าที่ | เวอร์ชัน | พึ่งพา (Depends on) | ถูกใช้โดย (Used by) | สถานะ |
+|---|---|---|---|---|---|---|
+| `About-Project.md` | Markdown | แผนแม่บทและทะเบียนซอร์สโค้ดหลัก | v7.0 | `AGENTS.md` | ทีมพัฒนา / AI Agent | Active |
+| `My_Mapping.md` | Markdown | แผนที่ตำแหน่งไฟล์และความครอบคลุม 100% | v1.0 | `About-Project.md` | ทีมพัฒนา / AI Agent | Active |
+| `Handoff.md` | Markdown | บันทึกสถานะส่งต่องานล่าสุด | v1.0 | `history/` | ทีมพัฒนา / AI Agent | Active |
+| `SPARK_THAI_RVC_BLUEPRINT.md` | Markdown | พิมพ์เขียวสถาปัตยกรรมและซิงค์ | v3.4.0 | `AGENTS.md` | ทีมพัฒนา / AI Agent | Active |
+| `.gitignore` | Config | กรองไฟล์ขยะ แคช ไบนารี และความลับ | v2.7.0 | — | Git / GitHub | Active |
+| `Start-The-Program.bat` | Batch | ตัวเปิดโปรแกรมหลัก Isolated Runtime | v3.0 | `runtime\python.exe`, `Program.py` | ผู้ใช้งาน | Active |
+| `Sync_Project_From_Drive.bat` | Batch | ซิงค์โปรเจกต์จาก `My Computer (2)` | v1.2 | `runtime\python.exe` | ผู้ใช้งาน | Active |
+| `Update_From_Drive.bat` | Batch | ดึงอัปเดตไฟล์หลักจาก Google Drive | v1.3.0 | `runtime\python.exe`, Google Drive | ผู้ใช้งาน | Active |
+| `run_thai_finetune.bat` | Batch | ตัวเรียกไปป์ไลน์ Fine-Tune ภาษาไทย | v1.1 | `runtime\python.exe`, `run_thai_finetune.py` | ผู้ใช้งาน | Active |
+| `run_thai_finetune.py` | Python | ไปป์ไลน์ Preprocess -> Train -> Index | v1.3 | `preprocess.py`, `train.py`, `extract_*` | `run_thai_finetune.bat` | Active |
+| `utils.py` | Python | Log, Hardware Guard & Exception Handler | v3.4 | `configs/config.py` | `Program.py`, `infer-web.py` | Active |
+| `infer/modules/train/train.py` | Python | ลูปฝึกสอน RVC หลัก + Pretrain Guard | v3.3 | `rvc_train_utils.py`, `infer/lib/train/*` | `Program.py`, `run_thai_finetune.py` | Active |
+| `infer/modules/train/rvc_train_utils.py` | Python | Checkpoint & Smart Pretrain Loader | v2.0 | `torch` | `train.py` | Active |
+| `infer/modules/train/preprocess.py` | Python | แบ่งช่วงและทำความสะอาดเสียง WAV | v3.3 | `scipy`, `librosa`, `infer/lib/audio.py` | `Program.py`, `run_thai_finetune.py` | Active |
+| `infer/modules/train/extract_feature_print.py` | Python | สกัดเวกเตอร์ HuBERT/ContentVec | v3.0 | `fairseq` / `transformers`, `torch` | `Program.py`, `run_thai_finetune.py` | Active |
+| `infer/modules/train/extract/extract_f0_print.py` | Python | สกัด Pitch F0 (PM/Harvest/Dio/RMVPE) | v2.7 | `pyworld`, `parselmouth` | `Program.py`, `run_thai_finetune.py` | Active |
+| `infer/modules/train/extract/extract_f0_rmvpe.py` | Python | สกัด F0 ด้วย RMVPE (CUDA/CPU) | v2.7 | `infer/lib/rmvpe.py`, `torch` | `Program.py`, `run_thai_finetune.py` | Active |
+| `infer/modules/train/extract/extract_f0_rmvpe_dml.py` | Python | สกัด F0 ด้วย RMVPE (AMD DirectML) | v2.6 | `infer/lib/rmvpe.py`, `torch_directml` | `Program.py`, `run_thai_finetune.py` | Active |
+| `infer/lib/train/data_utils.py` | Python | Dataset Loader & Bucket Sampler | v1.4 | `mel_processing.py`, `utils.py` | `train.py` | Active |
+| `infer/lib/train/utils.py` | Python | HParams & Training Helpers | v1.6 | `torch`, `json` | `train.py`, `data_utils.py` | Active |
+| `infer/lib/train/losses.py` | Python | Generator/Discriminator/KL Losses | v1.4 | `torch` | `train.py` | Active |
+| `infer/lib/train/mel_processing.py` | Python | STFT & Mel-Spectrogram Pipeline | v1.4 | `torch`, `librosa` | `train.py`, `data_utils.py` | Active |
+| `infer/lib/train/process_ckpt.py` | Python | ส่งออกและบีบอัดไฟล์โมเดล `.pth` | v1.5 | `torch` | `train.py`, `Program.py` | Active |
+| `history/20-12-2026_04-14.น.md` | Markdown | บันทึกประวัติปิดงานรอบล่าสุด | v1.0 | — | `Handoff.md` | Active |
+
+## 3. จุดเริ่มต้นและเส้นทางการทำงานหลัก (Entry Points & Main Flows)
+- **เปิดใช้งาน WebUI:** `Start-The-Program.bat` -> `runtime\python.exe` -> `Program.py` (Port 9378) -> `utils.py`
+- **อัปเดตไฟล์จาก Google Drive:** `Update_From_Drive.bat` (v1.3.0) -> `My Computer (2)\Thai_RVC_WebUI` -> AST/Compile Verify -> Atomic Replace
+- **ฝึกสอนโมเดล RVC ภาษาไทย:** `run_thai_finetune.bat` -> `run_thai_finetune.py` -> `preprocess.py` -> `extract_f0_*.py` -> `extract_feature_print.py` -> `train.py` (`rvc_train_utils.py` + `infer/lib/train/*`) -> `process_ckpt.py` -> FAISS `.index`
+
+## 4. แผนผังความเชื่อมโยงโมดูล (Module Dependency Map)
+- `infer/lib/train/*` <- `infer/modules/train/train.py`
+- `infer/modules/train/rvc_train_utils.py` <- `infer/modules/train/train.py`
+- `infer/modules/train/*` <- `run_thai_finetune.py`, `Program.py`
+- `utils.py` <- `Program.py`, `infer-web.py`
+- `*.bat` -> `runtime\python.exe` (Isolated Environment, `PYTHONNOUSERSITE=1`)
+
+## 5. พื้นที่พิเศษ (Read-only / Generated / External / Excluded)
+| Path | ประเภท | เหตุผล |
+|---|---|---|
+| `runtime/` | Read-only | Embedded Python 3.12.10 — ห้ามแก้ไขตามกฎเหล็ก `AGENTS.md` |
+| `.venv/` | External | Virtual Environment ภายนอก — ละเว้นใน `.gitignore` |
+| `assets/` | Binary / Model | น้ำหนักโมเดล `.pth`, `.onnx`, `.index` ขนาดใหญ่ (>100MB) |
+| `logs/` | Generated | Log และไฟล์ชั่วคราวระหว่างเทรน (`0_gt_wavs`..`3_feature*`, `G_*.pth`, `D_*.pth`) |
+| `Output/` | Generated | ไฟล์เสียงผลลัพธ์จากการเรนเดอร์ |
+| `AI_Agent_Commands_And_Archive/` | Archive | คลังเก็บสคริปต์และไฟล์สำรองเก่า |
+
+## 6. บันทึกการย้าย เปลี่ยนชื่อ และลบไฟล์ (Relocation Log — ต่อท้ายเท่านั้น)
+| วันที่ | Path เดิม | Path ใหม่ / การดำเนินการ | เหตุผล | จุดอ้างอิงที่อัปเดตแล้ว |
+|---|---|---|---|---|
+| 20-12-2026 | `Google Drive > Thai_RVC_WebUI_v1` (เครื่อง OS เดิม) | `Google Drive > My Computer (2) > Thai_RVC_WebUI` (ย้ายศูนย์กลางซิงค์) | ผู้ใช้เปลี่ยน OS ใหม่และต้องการซิงค์ผ่าน `My Computer (2)` | `Update_From_Drive.bat` (v1.3.0), `Sync_Project_From_Drive.bat` (v1.2), `SPARK_THAI_RVC_BLUEPRINT.md` (v3.4.0), `About-Project.md` (v7.0), `My_Mapping.md` (v1.0) |
+
+## 7. หมายเหตุจากผู้ใช้ (Manual Notes — ห้ามลบ)
+- โฟลเดอร์ `My Computer (2)` มีโฟลเดอร์ `Thai_RVC_WebUI` ว่างเปล่าซ้ำอยู่อีก 1 โฟลเดอร์ สามารถลบออกได้เพื่อป้องกัน Google Drive for Desktop สับสน

@@ -1,0 +1,267 @@
+# ==============================================================================
+# 1. Date     : 20/12/2569 BE (20 December 2026 CE)
+# 2. File     : .gitignore
+# 3. Version  : 2.7.0 (+0.2 per update | DELTA SYNTH Comprehensive Git Hygiene)
+# 4. Credits  : Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
+#               Original by Patiphat Wongyai (Delta) & RVC-Project
+# 5. Location : .gitignore (My Computer (2)\Thai_RVC_WebUI\.gitignore)
+# 6. Changes  :
+#    - [v2.7.0] Migrated active sync hygiene to My Computer (2)\Thai_RVC_WebUI.
+#               Fixed typo in assets/rmvpe/*.onnx. Added Google Drive patch/zip
+#               artifacts, _drive_update_backups/, tools/logs/, tools/flag.txt,
+#               intermediate RVC training artifacts (0_gt_wavs..3_feature*,
+#               tfevents, filelist.txt), DiffSinger/Voicebank export folders,
+#               AI agent temp/staging directories, browser partial downloads,
+#               Windows crash dumps/shortcuts, and local secret/env files.
+#    - [v2.5.0] Added all junk files, caches, backup directories, PowerShell
+#               import backups, AI_Agent_Commands_And_Archive/, Published/, and
+#               obsolete duplicate root files.
+# ==============================================================================
+
+# ------------------------------------------------------------------------------
+# 1. Virtual Environments & Embedded Runtimes (Never Commit)
+# ------------------------------------------------------------------------------
+/runtime/
+/runtime
+/venv/
+/venv
+/.venv/
+/.venv
+/_local_env/
+/miniconda/
+/miniconda
+/env/
+/ENV/
+.Python
+
+# ------------------------------------------------------------------------------
+# 2. AI Agent Archive, Backups, Import Staging & Inactive Files
+# ------------------------------------------------------------------------------
+/AI_Agent_Commands_And_Archive/
+AI_Agent_Commands_And_Archive/
+AI_Agent_Commands_And_Archive/Unused_Files/
+AI_Agent_Commands_And_Archive/Command_Runners/
+/Win11_Workspace_Data/
+Win11_Workspace_Data/
+/_drive_update_backups/
+_drive_update_backups/
+/_sync_staging/
+_sync_staging/
+/_backup_before_sync/
+_backup_before_sync/
+/Backup File/
+Backup File/
+/Backup/
+Backup/
+/Chat History/
+Chat History/
+/history/
+history/
+_IMPORT_BACKUP_*/
+_IMPORT_REVIEW_*/
+_IMPORT_REPORT_*.csv
+*_Backup*.py
+*_Backup*.bat
+*_prev_*.py
+*_prev_*.ps1
+*_prev_*.md
+*_archived*.py
+*_archived*.ps1
+*_archived*.md
+*_obsolete*.py
+Program_Backup.py
+Program_v5.0_MasterSuite.py
+Program_v2.6_SafeGuard.py
+tabs-faq.py
+About_Project.md
+* ([0-9]).*
+* ([0-9][0-9]).*
+*.tmp_swap
+*.bak
+*.bak.*
+*.backup
+*.old
+*.orig
+*.rej
+*.patch.tmp
+*.lock.tmp
+
+# ------------------------------------------------------------------------------
+# 3. Published Aggregation, Exports & Build Output Directories
+# ------------------------------------------------------------------------------
+/Published/
+Published/
+/publish/
+publish/
+/Output/
+Output/
+/TEMP/
+TEMP/
+/tmp/
+tmp/
+/temp/
+temp/
+/Cache/
+Cache/
+/gradio_cached_examples/
+gradio_cached_examples/
+/flagged/
+flagged/
+/Voicebanks_Ready/
+Voicebanks_Ready/
+/OpenUtau_Export/
+OpenUtau_Export/
+Export the Project/*/data/
+Export the Project/*/checkpoints/
+Export the Project/*/export/
+ThaiRVCStudio/publish/
+ThaiRVCStudio/bin/
+ThaiRVCStudio/obj/
+ThaiRVCStudio_Desktop_CSharp/bin/
+ThaiRVCStudio_Desktop_CSharp/obj/
+ThaiRVCStudio_Desktop_CSharp/publish/
+build/
+dist/
+*.egg-info/
+
+# ------------------------------------------------------------------------------
+# 4. Python Bytecode, Caches, Tool Flags & Training Logs/Intermediates
+# ------------------------------------------------------------------------------
+__pycache__/
+**/__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*$py.class
+*.so
+*.dylib
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.cache/
+*.tmp
+*.tmp.*
+*.temp
+*.log
+tools/logs/
+tools/flag.txt
+/logs/
+logs/*
+logs/**/0_gt_wavs/
+logs/**/1_16k_wavs/
+logs/**/2a_f0/
+logs/**/2b-f0nsf/
+logs/**/3_feature*/
+logs/**/filelist.txt
+logs/**/total_fea.npy
+logs/**/added_*.index
+logs/**/trained_*.index
+logs/**/events.out.tfevents.*
+logs/**/G_*.pth
+logs/**/D_*.pth
+!logs/.gitkeep
+!logs/mute/
+!logs/mute/**
+
+# ------------------------------------------------------------------------------
+# 5. OS, Google Drive Sync, Browser Downloads & IDE/Agent Junk Files
+# ------------------------------------------------------------------------------
+.DS_Store
+.AppleDouble
+.LSOverride
+Thumbs.db
+thumbs.db
+ehthumbs.db
+Desktop.ini
+desktop.ini
+$RECYCLE.BIN/
+System Volume Information/
+*.lnk
+*.url
+~$*
+*.crdownload
+*.part
+*.partial
+*.download
+*.stackdump
+*.dmp
+*.mdmp
+.tmp.drivedownload/
+.tmp.driveupload/
+*.drive_tmp
+*.gdoc
+*.gsheet
+*.gslides
+*.gdraw
+*.gmap
+*.gform
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+.idea/
+.agent_tmp/
+.antigravity_tmp/
+.claude/
+.cursor/
+.windsurf/
+*.swp
+*.swo
+*~
+
+# ------------------------------------------------------------------------------
+# 6. Secrets & Local Environment Files (Never Commit per AGENTS.md)
+# ------------------------------------------------------------------------------
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+credentials.json
+token.json
+!.env.example
+
+# ------------------------------------------------------------------------------
+# 7. Large Binaries, Archives & Model Weights (>100MB GitHub Limit)
+# ------------------------------------------------------------------------------
+*.exe
+*.dll
+*.msi
+*.zip
+*.7z
+*.tar
+*.tar.gz
+*.rar
+Thai_RVC_WebUI_All_*.zip
+Thai_RVC_WebUI_*_patch*.zip
+*.pth
+*.pt
+*.ckpt
+*.onnx
+*.safetensors
+*.index
+*.npy
+*.npz
+*.bin
+*.wav
+*.flac
+*.mp3
+*.m4a
+*.ogg
+assets/weights/*.pth
+assets/indices/*.index
+assets/pretrained/*
+assets/pretrained_v2/*
+assets/uvr5_weights/*
+assets/rmvpe/*.pt
+assets/rmvpe/*.onnx
+assets/hubert/*.pt
+assets/hubert_base/*.bin
+assets/hubert_base/*.safetensors
+Packed_Voicebanks/*.zip
+Packed_Voicebanks/*.7z
+!assets/**/.gitkeep
+!assets/**/.gitignore
+!logs/mute/**/*.wav
+!logs/mute/**/*.npy

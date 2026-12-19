@@ -1,0 +1,58 @@
+==============================================================================
+1. Date        : 15/12/2569 BE (15 December 2026 CE)
+2. File Name   : History.15.12.26.txt
+3. Version     : 1.0
+4. Target Path : Editing/History.15.12.26.txt
+5. Credit      : Made And Checked By DELTA SYNTH & Gemini AI
+                 Original by RVC-Project
+6. Purpose     : Audit, Fix, Clear & Pack History Log for Thai RVC WebUI v1.1
+==============================================================================
+
+[SUMMARY OF ROOT CAUSES RESOLVED]
+1. PyAV (av==10.0.0) Binary Wheel Unavailable on PyPI:
+   - Install-File.bat Step 3 forced `av==10.0.0` on Python < 3.12 (runtime is Python 3.10.11),
+     while PyPI only serves binary wheels for av 12.0.0 - 17.1.0 and infer/lib/audio.py (v1.7)
+     already uses the modern layout="mono" API compatible with av>=12.0.0,<16.
+2. Google Drive desktop.ini & Hollow .dist-info Corruption in runtime\Lib\site-packages:
+   - Found 4,892 desktop.ini files dropped by Google Drive sync inside runtime\Lib\site-packages.
+   - jsonschema_specifications\schemas\desktop.ini caused `import gradio` to fail with
+     NotADirectoryError ([WinError 267]).
+   - Hollow .dist-info directories missing METADATA (h11-0.14.0, httpcore-0.17.3, httpx-0.24.1)
+     caused pip installs to crash with FileNotFoundError on METADATA.
+3. Missing backports.tarfile, fairseq==0.12.2, and omegaconf/hydra-core:
+   - setuptools.build_meta required backports.tarfile on Python 3.10.
+   - Embedded Python 3.10 lacks Python.h for C++ sdist compilation of fairseq==0.12.2;
+     resolved via pre-built cp310 win_amd64 wheel + omegaconf>=2.3.0,<2.4.0 & hydra-core>=1.3.2
+     (pip 24.1+ rejects legacy omegaconf==2.0.6 metadata).
+4. Packaging Version Conflict with lightning:
+   - wheel<1 pulled packaging==26.4, conflicting with lightning 2.3.3 (packaging<25.0,>=20.0).
+   - Pinned wheel<0.46 and packaging>=20.0,<25.0.
+
+[FILES CHANGED]
+- Install-File.bat (v2.3 -> v2.4):
+  * Added cleanup of hollow *.dist-info directories (missing METADATA) and desktop.ini files in Step 1.
+  * Pinned setuptools==69.5.1, wheel<0.46, packaging>=20.0,<25.0, backports.tarfile in Step 2.
+  * Switched Step 3 PyAV install to pre-built `av>=12.0.0,<16` for both Python 3.10 and 3.12.
+  * Updated Step 4 fairseq install to use pre-built cp310 wheel on Python 3.10 + omegaconf/hydra-core.
+- Start-The-Program.bat (v2.10 -> v2.11):
+  * Added automatic cleanup of ~*, hollow *.dist-info, and desktop.ini before quick repair.
+  * Added packaging>=20.0,<25.0, backports.tarfile, and automatic fairseq cp310 wheel repair.
+- requirements.txt (v2.2 -> v2.3):
+  * Replaced `av==10.0.0; python_version < "3.12"` with `av>=12.0.0,<16`.
+  * Added `packaging>=20.0,<25.0` and `backports.tarfile`.
+  * Updated `omegaconf==2.0.6` -> `omegaconf>=2.3.0,<2.4.0` and `hydra-core==1.0.7` -> `hydra-core>=1.3.2`.
+- Fix_PyAV_Error.bat (v1.1 -> v1.2):
+  * Updated from obsolete av==10.0.0 downgrade to pre-built `av>=12.0.0,<16` wheel fixer.
+  * Normalized line endings to clean CRLF UTF-8 without BOM.
+- Install_Environment.bat (v1.1 -> v1.2):
+  * Updated `av==10.0.0` to `av>=12.0.0,<16` and pinned `packaging>=20.0,<25.0`.
+  * Normalized line endings to clean CRLF UTF-8 without BOM.
+- Install_Missing_Tools.bat (v1.3 -> v1.4):
+  * Updated `av==10.0.0` to `av>=12.0.0,<16` and pinned `packaging>=20.0,<25.0`.
+
+[VERIFICATION RESULTS]
+- Whole-project Python audit: 196 .py files compiled cleanly (0 syntax errors, 0 UTF-8 BOM).
+- Whole-project Batch audit: 15 root .bat files verified (0 UTF-8 BOM, 0 Thai comments, 100% logging).
+- Runtime environment pre-flight check:
+  [PASS] NumPy: 1.26.4 | Gradio: 3.34.0 | PyAV: 15.1.0 | Torch: 2.14.1+cpu | Fairseq: 0.12.2 | CUDA: False
+- Rule 33 compliance: Zero manual source edits inside runtime/; only OS/Drive desktop.ini junk cleaned and official upstream packages installed via pip.

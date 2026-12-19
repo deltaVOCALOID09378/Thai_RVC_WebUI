@@ -1,0 +1,5 @@
+name=A Voicebank in TH-EN-JP v.1.0
+sample=sample.wav
+web=https://patiphatwongyai.wixsite.com/deltasynth
+contact=DELTA SYNTH TH
+Youtube=https://www.youtube.com/@deltaSYNTH0320

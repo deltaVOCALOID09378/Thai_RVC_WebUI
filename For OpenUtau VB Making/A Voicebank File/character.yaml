@@ -1,0 +1,8 @@
+language: Thai VCCV, English Arpasing And Japanese VCV
+text_file_encoding: shift_jis
+image: Icon.png
+portrait: Full.png
+portrait_opacity: 0.5
+portrait_height: 0
+author: DELTA SYNTH
+

@@ -1,0 +1,182 @@
+// File: tasks.json | Version: 1.1
+// Made And Checked By DELTA SYNTH & Gemini AI
+// Original by ท่านเดลต้า
+{
+    // See https://go.microsoft.com/fwlink/?LinkId=733558
+    // for the documentation about the tasks.json format
+    "version": "2.0.0",
+    "options": {
+        "env": {
+            "PYTHONUTF8": "1",
+            "PYTHONIOENCODING": "utf-8",
+            "OLLAMA_HOST": "http://127.0.0.1:11434",
+            "OLLAMA_NUM_PARALLEL": "1",
+            "OLLAMA_MAX_LOADED_MODELS": "1",
+            "OLLAMA_FLASH_ATTENTION": "1",
+            "OLLAMA_KEEP_ALIVE": "15m"
+        }
+    },
+    "tasks": [
+        {
+            "label": "build",
+            "command": "dotnet",
+            "type": "shell",
+            "args": [
+                "build",
+                // Ask dotnet build to generate full paths for file names.
+                "/property:GenerateFullPaths=true",
+                // Do not generate summary otherwise it leads to duplicate errors in Problems panel
+                "/consoleloggerparameters:NoSummary"
+            ],
+            "group": "build",
+            "presentation": {
+                "reveal": "silent"
+            },
+            "problemMatcher": "$msCompile"
+        },
+        {
+            "label": "Ollama: Start Server",
+            "type": "shell",
+            "command": "ollama",
+            "args": [
+                "serve"
+            ],
+            "isBackground": true,
+            "presentation": {
+                "reveal": "silent",
+                "panel": "dedicated",
+                "focus": false,
+                "close": false
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "Ollama: Standby MaleeAI",
+            "type": "shell",
+            "command": "ollama",
+            "args": [
+                "run",
+                "malee-ai"
+            ],
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated",
+                "focus": false,
+                "clear": false
+            },
+            "runOptions": {
+                "runOn": "folderOpen"
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "Ollama: Select Active AI Model",
+            "type": "shell",
+            "command": "ollama",
+            "args": [
+                "run",
+                "${input:ollamaModel}"
+            ],
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated",
+                "focus": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "Ollama: Run Sarai Coder (Local AI Agent)",
+            "type": "shell",
+            "command": "ollama",
+            "args": [
+                "run",
+                "sarai_coder"
+            ],
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated",
+                "focus": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "Ollama: Run Gemma-2 2B",
+            "type": "shell",
+            "command": "ollama",
+            "args": [
+                "run",
+                "gemma2:2b"
+            ],
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated",
+                "focus": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "Ollama: run Llama3.2",
+            "type": "shell",
+            "command": "ollama",
+            "args": [
+                "run",
+                "llama3.2"
+            ],
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated",
+                "focus": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "Ollama: List Installed Models",
+            "type": "shell",
+            "command": "ollama",
+            "args": [
+                "list"
+            ],
+            "presentation": {
+                "reveal": "always",
+                "panel": "shared"
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "DELTA: Purge Background Hogs & Free System RAM",
+            "type": "shell",
+            "command": "powershell",
+            "args": [
+                "-NoProfile",
+                "-Command",
+                "ollama ps | Select-Object -Skip 1 | ForEach-Object { $m = ($_ -split '\\s+')[0]; if ($m) { ollama stop $m } }; [System.GC]::Collect(); Write-Host '[OK] Unloaded active Ollama models & freed RAM.' -ForegroundColor Green"
+            ],
+            "presentation": {
+                "reveal": "always",
+                "panel": "shared",
+                "focus": false
+            },
+            "problemMatcher": []
+        }
+    ],
+    "inputs": [
+        {
+            "id": "ollamaModel",
+            "type": "pickString",
+            "description": "เลือก Ollama Model ที่ต้องการรันใช้งาน",
+            "default": "malee-ai",
+            "options": [
+                "malee-ai",
+                "sarai_coder",
+                "qwen2.5:3b",
+                "qwen2.5:7b",
+                "qwen2.5-coder:1.5b",
+                "qwen2.5-coder:7b",
+                "qwen2.5:14b",
+                "gemma2:2b",
+                "llama3.2",
+                "deepseek-r1:1.5b"
+            ]
+        }
+    ]
+}
