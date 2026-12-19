@@ -1,232 +1,94 @@
-<div align="center">
+<div align="center" style="font-family: 'Inter', 'Noto Sans Thai', 'Segoe UI', 'Leelawadee UI', -apple-system, BlinkMacSystemFont, sans-serif; line-height: 1.7; font-size: 16px;">
 
-<h1>Retrieval-based-Voice-Conversion-WebUI</h1>
-简单易用的 语音音色转换/变声器 框架<br><br>
+<h1 style="font-size: 2.6em; font-weight: 800; letter-spacing: 0.5px; margin-bottom: 0.25em;">
+  RVC & DiffSinger WebUI
+</h1>
+<p style="font-size: 1.25em; font-weight: 600; color: #CC2200; margin-top: 0;">
+  by DELTA SYNTH — AI Master Studio
+</p>
+<p style="font-size: 1.1em; opacity: 0.9; max-width: 780px;">
+  สตูดิโอสังเคราะห์และแปลงเสียงร้องอัจฉริยะแบบครบวงจร รวมพลังระหว่าง<br>
+  <strong>Retrieval-based Voice Conversion (RVC)</strong> และ <strong>DiffSinger (OpenUtau)</strong> ไว้ในหนึ่งเดียว<br>
+  ออกแบบเพื่อการใช้งานภาษาไทยและสากลอย่างสมบูรณ์แบบ
+</p>
 
-[![madewithlove](https://img.shields.io/badge/made_with-%E2%9D%A4-red?style=for-the-badge&labelColor=orange
-)](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI)
+<br>
 
-<img src="https://counter.seku.su/cmoe?name=rvc&theme=r34" /><br>
+[![Made with Love](https://img.shields.io/badge/MADE_WITH-%E2%9D%A4-CC2200?style=for-the-badge&labelColor=1A1A1A)](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI)
+[![License MIT](https://img.shields.io/badge/LICENSE-MIT-2ea44f.svg?style=for-the-badge)](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI/blob/main/LICENSE)
+[![Hugging Face Models](https://img.shields.io/badge/🤗-MODELS_REPO-yellow.svg?style=for-the-badge)](https://huggingface.co/lj1995/VoiceConversionWebUI/tree/main/)
 
-[![Licence](https://img.shields.io/badge/LICENSE-MIT-green.svg?style=for-the-badge)](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI/blob/main/LICENSE)
-[![Huggingface](https://img.shields.io/badge/🤗%20-Models-yellow.svg?style=for-the-badge)](https://huggingface.co/lj1995/VoiceConversionWebUI/tree/main/)
+<p style="font-size: 0.98em;">
+  <strong>Credits:</strong> Made And Checked By <strong>DELTA SYNTH (Patiphat Wongyai) & Gemini AI</strong><br>
+  Original RVC Framework by <strong>RVC-Project</strong>
+</p>
 
-
-[**更新日志**](./docs/cn/Changelog_CN.md) | [**常见问题解答**](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI/wiki/%E5%B8%B8%E8%A7%81%E9%97%AE%E9%A2%98%E8%A7%A3%E7%AD%94) | [**AutoDL·5毛钱训练AI歌手**](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI/wiki/Autodl%E8%AE%AD%E7%BB%83RVC%C2%B7AI%E6%AD%8C%E6%89%8B%E6%95%99%E7%A8%8B) | [**对照实验记录**](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI/wiki/%E5%AF%B9%E7%85%A7%E5%AE%9E%E9%AA%8C%C2%B7%E5%AE%9E%E9%AA%8C%E8%AE%B0%E5%BD%95) | [**在线演示**](https://modelscope.cn/studios/FlowerCry/RVCv2demo)
-
-[**English**](./docs/en/README.en.md) | [**中文简体**](./README.md) | [**日本語**](./docs/jp/README.ja.md) | [**한국어**](./docs/kr/README.ko.md) ([**韓國語**](./docs/kr/README.ko.han.md)) | [**Français**](./docs/fr/README.fr.md) | [**Türkçe**](./docs/tr/README.tr.md) | [**Português**](./docs/pt/README.pt.md)
+<p>
+  <a href="./docs/en/README.en.md"><strong>English</strong></a> |
+  <a href="./README.md"><strong>ภาษาไทย</strong></a> |
+  <a href="./docs/cn/README_CN.md"><strong>中文简体</strong></a> |
+  <a href="./docs/jp/README.ja.md"><strong>日本語</strong></a> |
+  <a href="./docs/kr/README.ko.md"><strong>한국어</strong></a> |
+  <a href="./docs/fr/README.fr.md"><strong>Français</strong></a> |
+  <a href="./docs/pt/README.pt.md"><strong>Português</strong></a>
+</p>
 
 </div>
 
-> 底模使用接近50小时的开源高质量VCTK训练集训练，无版权方面的顾虑，请大家放心使用
+---
 
-> 请期待RVCv3的底模，参数更大，数据更大，效果更好，基本持平的推理速度，需要训练数据量更少。
+<div style="font-family: 'Inter', 'Noto Sans Thai', 'Segoe UI', 'Leelawadee UI', sans-serif; font-size: 16px; line-height: 1.75;">
 
-<table>
-   <tr>
-		<td align="center">训练推理界面</td>
-		<td align="center">实时变声界面</td>
-	</tr>
-  <tr>
-		<td align="center"><img src="https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI/assets/129054828/092e5c12-0d49-4168-a590-0b0ef6a4f630"></td>
-    <td align="center"><img src="https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI/assets/129054828/730b4114-8805-44a1-ab1a-04668f3c30a6"></td>
-	</tr>
-	<tr>
-		<td align="center">go-webui.bat</td>
-		<td align="center">go-realtime_gui.bat</td>
-	</tr>
-  <tr>
-    <td align="center">可以自由选择想要执行的操作。</td>
-		<td align="center">我们已经实现端到端170ms延迟。如使用ASIO输入输出设备，已能实现端到端90ms延迟，但非常依赖硬件驱动支持。</td>
-	</tr>
-</table>
+## ภาพรวมระบบ (Overview)
 
-## 简介
-本仓库具有以下特点
-+ 使用top1检索替换输入源特征为训练集特征来杜绝音色泄漏
-+ 即便在相对较差的显卡上也能快速训练
-+ 使用少量数据进行训练也能得到较好结果(推荐至少收集10分钟低底噪语音数据)
-+ 可以通过模型融合来改变音色(借助ckpt处理选项卡中的ckpt-merge)
-+ 简单易用的网页界面
-+ 可调用pymss/MSST模型来快速分离人声和伴奏
-+ 使用最先进的[人声音高提取算法InterSpeech2023-RMVPE](#参考项目)根绝哑音问题，速度快、资源占用小
-+ A卡/I卡使用 CPU 依赖方案；Windows 可使用 DirectML，Linux 使用 CPU
+**RVC & DiffSinger WebUI by DELTA SYNTH** คือระบบแปลงและสังเคราะห์เสียงร้อง AI ระดับสตูดิโอที่พัฒนาต่อยอดจากโครงสร้าง **Retrieval-based Voice Conversion (RVC)** ผสานเข้ากับสายพานการทำงานของ **DiffSinger** และ **Thai OpenUtau** เพื่อให้ผู้สร้างสรรค์ผลงานเสียงสามารถทำได้ทุกขั้นตอน ตั้งแต่การเตรียมชุดข้อมูลเสียง การแยกเสียงร้อง การฝึกสอนโมเดล ไปจนถึงการส่งออก Voicebank ที่พร้อมใช้งานจริง
 
-点此查看我们的[演示视频](https://www.bilibili.com/video/BV1pm4y1z7Gm/) !
+> โมเดลฐาน (Base Model) ฝึกสอนจากชุดข้อมูลโอเพนซอร์สคุณภาพสูง **VCTK** ความยาวเกือบ 50 ชั่วโมง มั่นใจได้ด้านลิขสิทธิ์และสามารถนำไปต่อยอดใช้งานได้อย่างไร้กังวล
 
-## 环境配置
+---
 
-本分支面向 **Python 3.12 x64**，请先进入仓库根目录。Ubuntu 推荐使用 Ubuntu 24.04 x86_64。
+## หน้าต่างการทำงานหลัก (Studio Interfaces)
 
-### Ubuntu 24.04
+| โหมดการทำงาน | ไฟล์เรียกใช้งาน | พอร์ตเริ่มต้น | รายละเอียด |
+| :--- | :--- | :---: | :--- |
+| **Thai RVC WebUI** | `go-web.bat` / `Program.py` | `9378` (หรือ `7897`) | แปลงเสียงร้อง, เตรียม Dataset, เทรนโมเดล RVC และสร้าง Faiss Index |
+| **DiffSinger WebUI** | `DiffSinger/app.py` | `20320` (DDP `9379`) | เตรียมข้อมูล `.lab`, ฝึกสอน Acoustic / Variance และส่งออก ONNX |
+| **Realtime Voice Changer** | `go-realtime_gui.bat` | — | แปลงเสียงแบบเรียลไทม์ ความหน่วงต่ำ ~170ms (หรือ ~90ms ผ่าน ASIO) |
 
-```bash
-sudo apt update
-sudo apt install -y python3.12 python3.12-venv python3.12-dev ffmpeg unzip libsndfile1 libportaudio2
+---
 
-python3.12 -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip setuptools wheel
-```
+## จุดเด่นและคุณสมบัติสำคัญ (Key Features)
 
-### Windows
+* **การแปลงเสียงที่แม่นยำและเป็นธรรมชาติ** — ใช้การค้นคืนเวกเตอร์แบบ **Top-1 Retrieval** แทนที่ฟีเจอร์ต้นทางด้วยฟีเจอร์จากชุดข้อมูลฝึกสอน ลดปัญหาเสียงเพี้ยนและป้องกันการปะปนของเนื้อเสียงเดิม
+* **สกัดระดับเสียงอัจฉริยะ (RMVPE)** — ขับเคลื่อนด้วยอัลกอริทึม **InterSpeech 2023 - RMVPE** ที่ช่วยลดปัญหาเสียงขาดหาย รวดเร็ว และใช้ทรัพยากรเครื่องน้อย
+* **ระบบแยกเสียงร้องยุคใหม่ (PyMSS / MSST)** — แยกเสียงร้องและดนตรีได้อย่างคมชัด รวดเร็ว รองรับการใช้งานทั้งไฟล์เดี่ยวและแบบชุด
+* **รองรับทั้งภาษาไทยและสากลเต็มรูปแบบ** — แยกพจนานุกรมหน่วยเสียงอย่างเป็นระบบ (`thai_vccv_dict.txt`, `thai_arpasing.txt`, `english_dict.txt`) เพื่อป้องกันความขัดแย้งระหว่างเอนจิน DiffSinger และ UTAU VCCV
+* **Smart Batch Resume** — เมื่อเรนเดอร์ไฟล์จำนวนมาก ระบบจะตรวจสอบและข้ามไฟล์ที่ประมวลผลเสร็จแล้วโดยอัตโนมัติ ประหยัดเวลาและทรัพยากร
+* **เชื่อมต่อสู่ OpenUtau ได้โดยตรง** — มีระบบ **DiffSinger to RVC Bridge** สำหรับยกระดับความสมจริงของเนื้อเสียง และจัดโครงสร้างโฟลเดอร์ส่งออก (`character.txt`, `dsconfig.yaml`, `acoustic.onnx`, `variance.onnx`) พร้อมใช้งานใน **Thai OpenUtau**
+* **การแจ้งเตือนที่ชัดเจน** — แสดงสถานะการเรนเดอร์ลงบนหน้าเว็บโดยตรง และแสดงความคืบหน้าการเทรนโมเดลทั้งบนหน้าเว็บและหน้าต่าง CMD ควบคู่กัน
 
-安装 Python 3.12 x64 后创建虚拟环境：
+---
 
-```powershell
-py -3.12 -m venv .venv
-.venv\Scripts\activate
-python -m pip install --upgrade pip setuptools wheel
-```
+## การเตรียมสภาพแวดล้อม (Environment Setup)
 
-### 按硬件选择依赖
+ระบบรองรับ **Python 3.12 x64** (แนะนำบน Windows 10/11 หรือ Ubuntu 24.04 x86_64) และมี **Embedded Runtime** (`runtime\python.exe`) เป็นตัวเลือกหลักเพื่อความเสถียรสูงสุด
 
-| 硬件 | 安装方式 |
-| --- | --- |
-| CPU、AMD、Intel | 使用 `requirments_cpu_py312.txt`；Windows 可使用 DirectML，Linux 使用 CPU |
-| NVIDIA RTX 50 系 | 先安装 CUDA 12.8 版 Torch，再安装 `requirments_cu128_py312.txt` |
-| NVIDIA RTX 50 系以前 | 先安装 CUDA 11.8 版 Torch，再安装 `requirments_cu118_py312.txt` |
+### การติดตั้งสำหรับ Windows (แนะนำ)
+1. ดับเบิลคลิกไฟล์ **`Install_Environment.bat`** เพื่อตรวจสอบและติดตั้งไลบรารีที่จำเป็นทั้งหมดโดยอัตโนมัติ
+2. ตรวจสอบประวัติการติดตั้งได้ที่ `logs\Install_Environment.log`
+3. เมื่อติดตั้งเสร็จสิ้น เปิดใช้งานโปรแกรมผ่าน **`go-web.bat`**
 
-#### CPU、AMD、Intel
+### การเลือกไลบรารีตามฮาร์ดแวร์ (Manual Setup)
 
-```bash
-python -m pip install -r requirments_cpu_py312.txt
-```
+| ฮาร์ดแวร์ (Hardware) | แนวทางการติดตั้ง |
+| :--- | :--- |
+| **CPU / AMD / Intel** | ติดตั้งจาก `requirments_cpu_py312.txt` (Windows รองรับ DirectML) |
+| **NVIDIA RTX 50 Series** | ติดตั้ง PyTorch **CUDA 12.8** ตามด้วย `requirments_cu128_py312.txt` |
+| **NVIDIA รุ่นก่อน RTX 50** | ติดตั้ง PyTorch **CUDA 11.8** ตามด้วย `requirments_cu118_py312.txt` |
 
-#### NVIDIA RTX 50 系：两阶段安装
-
+#### ตัวอย่างคำสั่งติดตั้งสำหรับ NVIDIA RTX 50 Series (CUDA 12.8)
 ```bash
 python -m pip install torch==2.7.1+cu128 torchaudio==2.7.1+cu128 \
-  --index-url https://download.pytorch.org/whl/cu128 \
-  --extra-index-url https://pypi.org/simple
+  --index-url [https://download.pytorch.org/whl/cu128](https://download.pytorch.org/whl/cu128) \
+  --extra-index-url [https://pypi.org/simple](https://pypi.org/simple)
 python -m pip install -r requirments_cu128_py312.txt
-```
-
-#### NVIDIA RTX 50 系以前：两阶段安装
-
-```bash
-python -m pip install torch==2.7.1+cu118 torchaudio==2.7.1+cu118 \
-  --index-url https://download.pytorch.org/whl/cu118 \
-  --extra-index-url https://pypi.org/simple
-python -m pip install -r requirments_cu118_py312.txt
-```
-
-检查 Torch 与 CUDA 状态：
-
-```bash
-python -c "import torch; print('torch:', torch.__version__); print('cuda:', torch.version.cuda); print('cuda available:', torch.cuda.is_available())"
-```
-
-
-### 修改下载源
-
-三个 `requirments_*.txt` 顶部已经包含下载源。中国大陆用户可保留默认镜像；需要使用官方源时，只替换 `--index-url` 和 `--extra-index-url`，保留包版本、CUDA 后缀和两阶段顺序。
-
-| Default mirror | Official source |
-| --- | --- |
-| `https://mirrors.pku.edu.cn/pypi/simple` | `https://pypi.org/simple` |
-| `https://mirrors.nju.edu.cn/pytorch/whl/cpu` | `https://download.pytorch.org/whl/cpu` |
-| `https://mirrors.nju.edu.cn/pytorch/whl/cu118` | `https://download.pytorch.org/whl/cu118` |
-| `https://mirrors.nju.edu.cn/pytorch/whl/cu128` | `https://download.pytorch.org/whl/cu128` |
-
-## 模型与运行目录
-
-WebUI 会自动创建运行目录。模型请从 [Hugging Face 模型仓库](https://huggingface.co/lj1995/VoiceConversionWebUI/tree/main) 下载，并保持以下路径：
-
-```text
-assets/
-├── hubert_base/
-│   ├── config.json
-│   ├── preprocessor_config.json
-│   └── pytorch_model.bin
-├── rmvpe/rmvpe.pt
-├── pretrained/
-├── pretrained_v2/
-├── pymss_weights/
-├── weights/        # user RVC .pth models
-└── indices/        # user .index files
-logs/
-└── mute/           # training silence samples
-
-# Exact paths used by the code
-assets/hubert_base/config.json
-assets/hubert_base/preprocessor_config.json
-assets/hubert_base/pytorch_model.bin
-assets/rmvpe/rmvpe.pt
-assets/pretrained/*.pth
-assets/pretrained_v2/*.pth
-assets/pymss_weights/*
-assets/weights/*.pth
-assets/indices/*.index
-logs/mute/*
-```
-
-### 下载模型
-
-```bash
-python -m pip install --upgrade huggingface_hub
-
-# Required for inference and feature extraction
-hf download lj1995/VoiceConversionWebUI --revision main \
-  --include "hubert_base/*" --local-dir assets
-hf download lj1995/VoiceConversionWebUI rmvpe.pt --revision main \
-  --local-dir assets/rmvpe
-
-# Required for v1/v2 training
-hf download lj1995/VoiceConversionWebUI --revision main \
-  --include "pretrained/*" "pretrained_v2/*" --local-dir assets
-hf download lj1995/VoiceConversionWebUI mute.zip --revision main \
-  --local-dir .model-downloads
-python -m zipfile -e .model-downloads/mute.zip logs
-
-# Required only for pymss/MSST vocal separation
-hf download lj1995/VoiceConversionWebUI --revision main \
-  --include "pymss_weights/*" --local-dir assets
-```
-
-仅 Windows AMD/Intel DirectML 环境还需要：
-
-```bash
-hf download lj1995/VoiceConversionWebUI rmvpe.onnx --revision main \
-  --local-dir assets/rmvpe
-```
-
-### FFmpeg
-
-Ubuntu 已在前面的系统依赖命令中安装 FFmpeg。Windows 用户可把下面两个文件放到项目根目录：
-
-- [ffmpeg.exe](https://huggingface.co/lj1995/VoiceConversionWebUI/resolve/main/ffmpeg.exe?download=true)
-- [ffprobe.exe](https://huggingface.co/lj1995/VoiceConversionWebUI/resolve/main/ffprobe.exe?download=true)
-
-## 开始使用
-
-启动 WebUI：
-
-```bash
-python webui.py
-```
-
-无桌面的 Ubuntu 服务器：
-
-```bash
-python webui.py --noautoopen
-```
-
-默认服务监听端口为 `7865`。用户自己的 `.pth` 模型放入 `assets/weights/`，`.index` 文件放入 `assets/indices/`。
-
-## 参考项目
-+ [ContentVec](https://github.com/auspicious3000/contentvec/)
-+ [VITS](https://github.com/jaywalnut310/vits)
-+ [HIFIGAN](https://github.com/jik876/hifi-gan)
-+ [Gradio](https://github.com/gradio-app/gradio)
-+ [FFmpeg](https://github.com/FFmpeg/FFmpeg)
-+ [Ultimate Vocal Remover](https://github.com/Anjok07/ultimatevocalremovergui)
-+ [pymss-project/pymss](https://github.com/pymss-project/pymss)
-+ [audio-slicer](https://github.com/openvpi/audio-slicer)
-+ [Vocal pitch extraction:RMVPE](https://github.com/Dream-High/RMVPE)
-  + The pretrained model is trained and tested by [yxlllc](https://github.com/yxlllc/RMVPE) and [RVC-Boss](https://github.com/RVC-Boss).
-
-## 感谢所有贡献者作出的努力
-<a href="https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI/graphs/contributors" target="_blank">
-  <img src="https://contrib.rocks/image?repo=RVC-Project/Retrieval-based-Voice-Conversion-WebUI" />
-</a>
