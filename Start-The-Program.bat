@@ -1,21 +1,22 @@
 @echo off
 REM ==============================================================================
-REM 1. Date     : 19/12/2569 BE (19 December 2026 CE)
+REM 1. Date     : 20/12/2569 BE (20 December 2026 CE)
 REM 2. File     : Start-The-Program.bat
-REM 3. Version  : 3.0
+REM 3. Version  : 3.1
 REM 4. Credits  : Made And Checked By DELTA SYNTH [Patiphat Wongyai] & All Code Agentic AI Engine
 REM               Original by "RVC-Project"
 REM 5. Location : Start-The-Program.bat (Project Root Directory)
 REM 6. Changes  :
-REM    - v2.6: UTF-8, NO_PROXY, Zero-Defect Auto-Check Launcher for RVC WebUI.
-REM    - v2.8: Enforce 6-field header, normalize ROOT_DIR without trailing slash,
-REM            add DisableDelayedExpansion, guard runtime\python312._pth (import site),
-REM            route quick-repair output to start_the_program.log, and boot with -u.
 REM    - v2.9: Add long-lived session environment flags for all-day Gradio WebUI
 REM            stability and ensure logs\session_backups directory exists at launch.
 REM    - v3.0: Fix stale %errorlevel% inside parenthesized if-block after calling
 REM            Install-File.bat, pass ROOT_DIR via env to Python repair snippet
 REM            (quote-safe), guard empty PTH_FILE, and log startup/fatal events.
+REM    - v3.1: Align quick-repair with Install-File.bat v2.5: clean ~* leftovers
+REM            and hollow/no-RECORD dist-info, repair broken pip via ensurepip,
+REM            upgrade setuptools pin to >=77.0.3,<81 + backports.tarfile (fixes
+REM            torch 2.14.1 conflict and No module named 'backports'), and remove
+REM            hard httpx==0.24.1 pin (fixes httpcore2 h11>=0.16 conflict).
 REM ==============================================================================
 
 setlocal EnableExtensions DisableDelayedExpansion
@@ -30,7 +31,7 @@ title DELTA SYNTH - RVC WebUI Server (Port 9378)
 if not exist "%ROOT_DIR%\logs" mkdir "%ROOT_DIR%\logs" >nul 2>&1
 if not exist "%ROOT_DIR%\logs\session_backups" mkdir "%ROOT_DIR%\logs\session_backups" >nul 2>&1
 set "LOG_FILE=%ROOT_DIR%\logs\start_the_program.log"
->>"%LOG_FILE%" echo [START] %date% %time% - Launching Start-The-Program.bat (v3.0)
+>>"%LOG_FILE%" echo [START] %date% %time% - Launching Start-The-Program.bat (v3.1)
 
 set "PYTHONHOME="
 set "PYTHONPATH="
@@ -60,7 +61,7 @@ set "INSTALLER_BAT=%ROOT_DIR%\Install-File.bat"
 set "RVC_PORT=9378"
 
 echo =====================================================================
-echo   Starting DELTA SYNTH RVC WebUI Server (v3.0)...
+echo   Starting DELTA SYNTH RVC WebUI Server (v3.1)...
 echo   High-Performance Mode ^| All-Day Persistent Session
 echo =====================================================================
 echo [INFO] Project Directory: "%ROOT_DIR%"
@@ -68,7 +69,7 @@ echo [INFO] Project Directory: "%ROOT_DIR%"
 if not exist "%PYTHON_EXE%" (
     color 0C
     echo [FATAL] Embedded Python runtime not found: "%PYTHON_EXE%"
-    echo Please ensure this file is in the Thai_RVC_WebUI_v1 root directory.
+    echo Please ensure this file is in the Thai_RVC_WebUI root directory.
     >>"%LOG_FILE%" echo [FATAL] %date% %time% - Missing "%PYTHON_EXE%"
     echo.
     pause
@@ -108,11 +109,13 @@ echo [INFO] Running pre-flight library check...
 "%PYTHON_EXE%" -c "import pkg_resources, numpy, numba, librosa, gradio, av, torch, faiss, fairseq; assert hasattr(pkg_resources, 'resource_filename'); assert int(numpy.__version__.split('.')[0]) < 2" >nul 2>&1
 if errorlevel 1 (
     echo [WARNING] Missing or incompatible core libraries detected.
-    echo [INFO] Applying automatic quick repair ^(setuptools==69.5.1, numpy==1.26.4, ml_dtypes==0.5.4, httpx==0.24.1, PyAV^)...
+    echo [INFO] Applying automatic quick repair ^(setuptools^<81, backports.tarfile, numpy==1.26.4, ml_dtypes, PyAV^)...
     >>"%LOG_FILE%" echo [REPAIR] %date% %time% - Running automatic quick repair...
-    "%PYTHON_EXE%" -c "import os, pathlib, shutil; sp=pathlib.Path(os.environ['ROOT_DIR'])/'runtime'/'Lib'/'site-packages'; [shutil.rmtree(d,True) for d in sp.glob('*.dist-info') if not (d/'METADATA').is_file() or not (d/'RECORD').is_file()] if sp.is_dir() else None" >>"%LOG_FILE%" 2>&1
-    "%PYTHON_EXE%" -m pip install --no-cache-dir --ignore-installed --no-deps "setuptools==69.5.1" >>"%LOG_FILE%" 2>&1
-    "%PYTHON_EXE%" -m pip install --prefer-binary --ignore-installed "numpy==1.26.4" "ml_dtypes==0.5.4" "httpx==0.24.1" >>"%LOG_FILE%" 2>&1
+    "%PYTHON_EXE%" -c "import os, pathlib, shutil; sp=pathlib.Path(os.environ['ROOT_DIR'])/'runtime'/'Lib'/'site-packages'; [shutil.rmtree(d,True) for d in sp.glob('~*')] if sp.is_dir() else None; [shutil.rmtree(d,True) for d in sp.glob('*.dist-info') if not (d/'METADATA').is_file() or not (d/'RECORD').is_file()] if sp.is_dir() else None" >>"%LOG_FILE%" 2>&1
+    "%PYTHON_EXE%" -m pip --version >>"%LOG_FILE%" 2>&1
+    if errorlevel 1 "%PYTHON_EXE%" -m ensurepip --upgrade >>"%LOG_FILE%" 2>&1
+    "%PYTHON_EXE%" -m pip install --no-cache-dir --ignore-installed --prefer-binary "setuptools>=77.0.3,<81" "backports.tarfile>=1.2.0" >>"%LOG_FILE%" 2>&1
+    "%PYTHON_EXE%" -m pip install --prefer-binary --ignore-installed "numpy==1.26.4" "ml_dtypes>=0.5.4,<0.6.0" "httpx>=0.24.1,<0.28.0" >>"%LOG_FILE%" 2>&1
     "%PYTHON_EXE%" -m pip install --only-binary=:all: "av>=12.0.0,<16" >>"%LOG_FILE%" 2>&1
 
     "%PYTHON_EXE%" -c "import pkg_resources, numpy, numba, librosa, gradio, av, torch, faiss, fairseq; assert hasattr(pkg_resources, 'resource_filename'); assert int(numpy.__version__.split('.')[0]) < 2" >nul 2>&1

@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # ==============================================================================
-# 1. Date     : 18/12/2569 BE (18 December 2026 CE)
+# 1. Date     : 22/12/2569 BE (22 December 2026 CE)
 # 2. File     : train.py
-# 3. Version  : 3.3
+# 3. Version  : 3.6
 # 4. Credits  : Made And Checked By DELTA SYNTH & Gemini AI
 #               Original by RVC-Project
 # 5. Location : infer\modules\train\train.py
@@ -15,10 +15,16 @@
 #    - v3.3: Guard 0-batch DataLoader / bucket filtering, fix stuck FP16 GradScaler on NaN
 #            discriminator loss, auto-fallback to FP32 if an entire epoch skips all batches,
 #            and show concise dataset/batch/step counts on startup and Epoch lines.
+#    - v3.5: Align training dynamics with original RVC-Project (commons.clip_grad_value_ instead of
+#            max_norm=10.0, respect warmup_epochs=0, safe min_frames bucket boundaries >= segment_size/hop,
+#            and FP32 mel L1 loss calculation).
+#    - v3.6: Match All RVC Original Code.md: disable cudnn.benchmark for variable-length audio
+#            batches (prevents VRAM bloat/stalls) and restore TensorBoard scalar loss logging.
 # ==============================================================================
 
 import ctypes
 import os
+import time
 import signal
 import sys
 import logging
@@ -202,6 +208,17 @@ def _create_models(hps, device):
     return net_g.to(device), net_d.to(device)
 
 
+def _flush_logger(log) -> None:
+    """บังคับเขียน Log ลงดิสก์ทันทีเพื่อให้ WebUI แสดงความคืบหน้าแบบเรียลไทม์"""
+    if log is None:
+        return
+    for hdl in getattr(log, "handlers", []):
+        try:
+            hdl.flush()
+        except OSError:
+            pass
+
+
 def _create_train_loader(hps, rank, n_gpus, log=None):
     """สร้าง DataLoader ตาม if_f0 พร้อม DistributedBucketSampler ที่ครอบคลุมความยาวเสียงทุกชิ้น"""
     if rank == 0:
@@ -226,8 +243,9 @@ def _create_train_loader(hps, rank, n_gpus, log=None):
         )
 
     effective_bs = min(int(hps.train.batch_size), max(1, len(train_dataset) // max(1, n_gpus)))
+    min_frames = max(32, int(hps.train.segment_size) // max(1, int(hps.data.hop_length)))
     bucket_boundaries = [
-        16, 32, 64, 100, 150, 200, 300, 400, 500, 600, 700, 800, 900, 1200, 1600, 2400, 4000
+        min_frames, 300, 400, 500, 600, 700, 800, 900, 1000, 1600, 2400, 4000
     ]
     train_sampler = DistributedBucketSampler(
         train_dataset,
@@ -250,7 +268,8 @@ def _create_train_loader(hps, rank, n_gpus, log=None):
 
     has_cuda = torch.cuda.is_available()
     is_win = os.name == "nt"
-    num_workers = 0 if (is_win and not has_cuda) else (min(2, os.cpu_count() or 1) if is_win else 4)
+    # Windows Embedded Python: force num_workers=0 to prevent multiprocessing spawn deadlock
+    num_workers = 0 if is_win else 4
     loader_kwargs = {
         "num_workers": num_workers,
         "shuffle": False,
@@ -272,7 +291,7 @@ def main():
 
     if torch.cuda.is_available():
         torch.backends.cudnn.deterministic = False
-        torch.backends.cudnn.benchmark = True
+        torch.backends.cudnn.benchmark = False
 
     n_gpus = len(hps.gpus.split("-"))
     if not torch.cuda.is_available():
@@ -294,7 +313,14 @@ def main():
     main_logger.info(LINE_SEP)
 
     if n_gpus <= 1:
-        run(0, 1, hps, main_logger)
+        try:
+            _flush_logger(main_logger)
+            run(0, 1, hps, main_logger)
+        except Exception as _train_exc:
+            import traceback as _tb
+            main_logger.error(f"❌ [FATAL] เกิดข้อผิดพลาดระหว่างฝึกสอนโมเดล: {_train_exc}\n{_tb.format_exc()}")
+            _flush_logger(main_logger)
+            raise
         return
 
     os.environ["MASTER_ADDR"] = "localhost"
@@ -351,7 +377,15 @@ def run(rank, n_gpus, hps, logger: logging.Logger = None):
     except OSError:
         pass
 
+    if rank == 0:
+        logger.info(
+            f"⚙️ [INIT] อุปกรณ์ฝึกสอน: {device} | FP16={hps.train.fp16_run} | กำลังเตรียมชุดข้อมูล..."
+        )
+        _flush_logger(logger)
     train_loader = _create_train_loader(hps, rank, n_gpus, log=logger)
+    if rank == 0:
+        logger.info(f"🧠 [INIT] กำลังสร้างและโหลดโมเดล RVC เข้าสู่ {device}...")
+        _flush_logger(logger)
     net_g, net_d = _create_models(hps, device)
 
     optim_g = torch.optim.AdamW(
@@ -441,7 +475,8 @@ def run(rank, n_gpus, hps, logger: logging.Logger = None):
         device=device,
     )
 
-    warmup_steps = min(40, max(10, len(train_loader) * 2)) if is_fresh_start else 0
+    warmup_epochs = int(getattr(hps.train, "warmup_epochs", 0) or 0)
+    warmup_steps = (warmup_epochs * len(train_loader)) if (is_fresh_start and warmup_epochs > 0) else 0
     quality_tracker = {
         "best_mel_ema": float("inf"),
         "current_mel_ema": None,
@@ -529,6 +564,15 @@ def train_and_evaluate(
     total_batches = len(train_loader)
     warmup_steps = quality_tracker["warmup_steps"] if quality_tracker else 0
     base_lr = quality_tracker["base_lr"] if quality_tracker else float(hps.train.learning_rate)
+    step_log_interval = max(1, total_batches // 5)
+    epoch_start_t = time.perf_counter()
+    last_step_log_t = epoch_start_t
+
+    if rank == 0:
+        logger.info(
+            f"▶️ [EPOCH-START] เริ่ม Epoch {epoch}/{target_epochs} ({total_batches} steps)..."
+        )
+        _flush_logger(logger)
 
     for _batch_idx, info in data_iterator:
         if warmup_steps > 0 and global_step < warmup_steps:
@@ -642,13 +686,13 @@ def train_and_evaluate(
         optim_d.zero_grad(set_to_none=True)
         scaler.scale(loss_disc).backward()
         scaler.unscale_(optim_d)
-        torch.nn.utils.clip_grad_norm_(net_d.parameters(), max_norm=10.0)
+        grad_norm_d = commons.clip_grad_value_(net_d.parameters(), None)
         scaler.step(optim_d)
 
         with autocast(enabled=hps.train.fp16_run):
             y_d_hat_r, y_d_hat_g, fmap_r, fmap_g = net_d(wave, y_hat)
             with autocast(enabled=False):
-                loss_mel = F.l1_loss(y_mel, y_hat_mel) * hps.train.c_mel
+                loss_mel = F.l1_loss(y_mel.float(), y_hat_mel.float()) * hps.train.c_mel
                 loss_kl = losses.kl_loss(z_p, logs_q, m_p, logs_p, z_mask) * hps.train.c_kl
                 loss_fm = losses.feature_loss(fmap_r, fmap_g)
                 loss_gen, losses_gen = losses.generator_loss(y_d_hat_g)
@@ -664,13 +708,48 @@ def train_and_evaluate(
         optim_g.zero_grad(set_to_none=True)
         scaler.scale(loss_gen_all).backward()
         scaler.unscale_(optim_g)
-        torch.nn.utils.clip_grad_norm_(net_g.parameters(), max_norm=10.0)
+        grad_norm_g = commons.clip_grad_value_(net_g.parameters(), None)
         scaler.step(optim_g)
         scaler.update()
 
-        epoch_mel_sum += float(loss_mel.item())
+        mel_val = float(loss_mel.item())
+        epoch_mel_sum += mel_val
         epoch_valid_steps += 1
+
+        if rank == 0 and writer is not None and (global_step % max(1, int(hps.train.log_interval)) == 0):
+            lr_now = float(optim_g.param_groups[0]["lr"])
+            utils.summarize(
+                writer=writer,
+                global_step=global_step,
+                scalars={
+                    "loss/g/total": float(loss_gen_all.item()),
+                    "loss/d/total": float(loss_disc.item()),
+                    "loss/g/fm": float(loss_fm.item()),
+                    "loss/g/mel": min(75.0, mel_val),
+                    "loss/g/kl": min(9.0, float(loss_kl.item())),
+                    "learning_rate": lr_now,
+                    "grad_norm_d": float(grad_norm_d),
+                    "grad_norm_g": float(grad_norm_g),
+                },
+            )
+
         global_step += 1
+
+        if rank == 0:
+            now_t = time.perf_counter()
+            step_num = _batch_idx + 1
+            if (
+                step_num == 1
+                or step_num == total_batches
+                or (step_num % step_log_interval == 0)
+                or (now_t - last_step_log_t >= 15.0)
+            ):
+                last_step_log_t = now_t
+                step_pct = min(100.0, (step_num / max(1, total_batches)) * 100.0)
+                logger.info(
+                    f"⏳ [STEP] Epoch {epoch}/{target_epochs} | Step {step_num}/{total_batches} ({step_pct:.0f}%) | mel={mel_val:.3f} | {now_t - epoch_start_t:.1f}s"
+                )
+                _flush_logger(logger)
 
     # --- Auto Best-Studio Model Tracking ---
     avg_epoch_mel = epoch_mel_sum / max(1, epoch_valid_steps)
@@ -736,6 +815,7 @@ def train_and_evaluate(
         logger.info(
             f"🏋️ [EPOCH] {epoch}/{target_epochs} ({pct:.1f}%) | steps={epoch_valid_steps}/{total_batches}{skip_tag} | {epoch_recorder.record()}"
         )
+        _flush_logger(logger)
 
     # --- Training done ---
     if epoch >= target_epochs and rank == 0:

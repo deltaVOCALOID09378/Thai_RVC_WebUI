@@ -1,24 +1,26 @@
 # ==============================================================================
-# File: requirements.txt | Version: 2.4
-# Path: requirements.txt
-# Date: 15/12/2569 BE (15 December 2026 CE)
-# Description: Master System Tool & Dependency Manifest for Thai RVC WebUI & DiffSinger
-#              (Embedded Python 3.10/3.12, Gradio 3.34, PyAV 12-15, Fairseq 0.12.2)
-# Made And Checked By DELTA SYNTH [ Patiphat Wongyai ] & All Code Agentic AI Engine
-# [ Original by "RVC-Project" ]
+# 1. Date     : 20/12/2569 BE (20 December 2026 CE)
+# 2. File     : requirements.txt
+# 3. Version  : 2.5 (Python 3.10/3.12 Zero-Conflict Master Dependency Manifest)
+# 4. Credits  : Made And Checked By DELTA SYNTH [ Patiphat Wongyai ] & All Code Agentic AI Engine
+#               [ Original by "RVC-Project" ]
+# 5. Location : requirements.txt (Project Root Directory)
+# 6. Changes  :
+#    - [v2.5] Fixed all install/loading conflicts from logs & omegaconf 2.3.1:
+#             * Upgraded setuptools to >=77.0.3,<81 (satisfies torch 2.14.1 AND pkg_resources).
+#             * Pinned omegaconf==2.3.0 + antlr4-python3-runtime==4.9.3 + PyYAML>=6.0.1,<7.0
+#               (avoids omegaconf 2.3.1 PyYAML==6.0 conflict on Python 3.12).
+#             * Replaced pyworld with pyworld-prebuilt>=0.3.4 (no MSVC build required).
+#             * Removed invalid PyPI entry 'aria2' and sdist-crashing 'onnxsim'
+#               (onnxsim/onnxslim binary wheel is managed by Install-File.bat).
+#             * Relaxed httpx to >=0.24.1,<0.28.0 and dropped h11<0.15 / httpcore<0.18 caps
+#               (resolves httpcore2 h11>=0.16 conflict).
 # ==============================================================================
-# Role Contract:
-#   - This file is the single master manifest of all Python tools/libraries used
-#     across the entire system (RVC, UVR5, Realtime GUI, OpenUtau VB, DiffSinger).
-#   - Installed, verified, and repaired exclusively by Install-File.bat and
-#     Install_Missing_Tools.bat (never by Start-The-Program.bat / Start_DiffSinger.bat).
-#   - Note: fairseq==0.12.2 is installed by Install-File.bat using the pre-built
-#     cp310 win_amd64 wheel on Embedded Python 3.10 to avoid C++ Python.h build errors.
 
 # --- 1. Core Packaging & Runtime Compatibility ---
-setuptools==69.5.1
+setuptools>=77.0.3,<81
 wheel>=0.45.0,<0.46
-packaging>=20.0,<25.0
+packaging>=24.0,<25.0
 backports.tarfile>=1.2.0
 Cython
 
@@ -47,8 +49,7 @@ pydub>=0.25.1
 audioread
 resampy>=0.4.2
 praat-parselmouth>=0.4.3
-pyworld>=0.3.4; python_version >= "3.12"
-pyworld>=0.3.2; python_version < "3.12"
+pyworld-prebuilt>=0.3.4
 torchcrepe==0.0.20
 torchfcpe>=0.0.4
 sounddevice>=0.4.6
@@ -56,9 +57,7 @@ sounddevice>=0.4.6
 # --- 4. WebUI, HTTP & API Layer ---
 gradio==3.34.0
 gradio-client==0.2.7
-httpx==0.24.1
-httpcore>=0.15.0,<0.18.0
-h11>=0.13,<0.15
+httpx>=0.24.1,<0.28.0
 pydantic>=1.10.17,<2.0.0
 fastapi>=0.95.0,<0.112.0
 uvicorn>=0.21.1
@@ -69,8 +68,9 @@ Markdown
 uc-micro-py>=1.0.1
 
 # --- 5. Fairseq, Hydra, DiffSinger & ONNX Export ---
-# (fairseq==0.12.2 wheel installed by Install-File.bat / Install_Missing_Tools.bat)
-omegaconf>=2.3.0,<2.4.0
+# (fairseq==0.12.2 wheel and onnxsim/onnxslim binary wheel installed by Install-File.bat)
+antlr4-python3-runtime==4.9.3
+omegaconf==2.3.0
 hydra-core>=1.3.2
 bitarray
 sacrebleu
@@ -78,14 +78,12 @@ portalocker
 regex
 lightning~=2.3.0
 onnx>=1.16.0
-onnxsim>=0.4.36
 onnxruntime
 tensorboard
 tensorboardX
 h5py
 
 # --- 6. Visualization, Configuration & System Utilities ---
-aria2
 joblib>=1.2.0
 json5
 matplotlib>=3.7.0
@@ -93,7 +91,7 @@ matplotlib-inline>=0.1.3
 Pillow>=9.1.1
 tqdm>=4.66.0
 tabulate>=0.8.10
-PyYAML>=5.1,<7.0
+PyYAML>=6.0.1,<7.0
 pyasn1>=0.4.8
 pyasn1-modules>=0.2.8
 fsspec>=2022.11.0

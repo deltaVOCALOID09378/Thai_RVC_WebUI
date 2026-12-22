@@ -1,16 +1,16 @@
 # -*- coding: utf-8 -*-
 # ==============================================================================
-# File: slicer2.py
-# Path: infer\lib\slicer2.py
-# Date: 03/12/2569 BE (03 December 2026 CE)
-# Description: RVC WebUI Core Module / โมดูลหลัก RVC WebUI
-# Version: 1.4
-# Changes:
-#   - v1.3: Base RMS silence slicer.
-#   - v1.4: Fix sample-vs-frame length comparison bug (min_length * hop_size),
-#           add empty-slice argmin guard and non-negative power guard in get_rms.
-# Made And Checked By DELTA SYNTH & Gemini AI
-# Original by RVC-Project
+# 1. Date     : 21/12/2569 BE (21 December 2026 CE)
+# 2. File     : slicer2.py
+# 3. Version  : 1.5
+# 4. Credits  : Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
+#               Original by RVC-Project
+# 5. Location : infer\lib\slicer2.py
+# 6. Changes  :
+#    - [v1.4] Fix sample-vs-frame length comparison bug (min_length * hop_size),
+#             add empty-slice argmin guard and non-negative power guard in get_rms.
+#    - [v1.5] Cast get_rms input to float32 (prevents int16 squaring overflow),
+#             guard empty/short arrays in get_rms & _safe_argmin, validate sr > 0.
 # ==============================================================================
 
 import numpy as np
@@ -23,8 +23,15 @@ def get_rms(
     hop_length=512,
     pad_mode="constant",
 ):
+    y = np.asarray(y, dtype=np.float32)
+    frame_length = max(1, int(frame_length))
+    hop_length = max(1, int(hop_length))
+    if y.shape[-1] == 0:
+        return np.zeros((1, 0), dtype=np.float32)
     padding = (int(frame_length // 2), int(frame_length // 2))
     y = np.pad(y, padding, mode=pad_mode)
+    if y.shape[-1] < frame_length:
+        y = np.pad(y, (0, frame_length - y.shape[-1]), mode=pad_mode)
 
     axis = -1
     out_strides = y.strides + tuple([y.strides[axis]])
@@ -47,6 +54,8 @@ def get_rms(
 
 def _safe_argmin(arr: np.ndarray, start: int, end: int) -> int:
     """ป้องกัน ValueError หากช่วงดัชนีว่างเปล่า"""
+    if len(arr) == 0:
+        return 0
     s = max(0, min(start, len(arr) - 1))
     e = max(s + 1, min(end, len(arr)))
     return int(arr[s:e].argmin()) + s
@@ -62,6 +71,8 @@ class Slicer:
         hop_size: int = 20,
         max_sil_kept: int = 5000,
     ):
+        if sr <= 0:
+            raise ValueError("Sample rate (sr) must be positive.")
         if not min_length >= min_interval >= hop_size:
             raise ValueError(
                 "The following condition must be satisfied: min_length >= min_interval >= hop_size"
@@ -74,9 +85,9 @@ class Slicer:
         self.threshold = 10 ** (threshold / 20.0)
         self.hop_size = max(1, round(sr * hop_size / 1000))
         self.win_size = max(1, min(round(min_interval), 4 * self.hop_size))
-        self.min_length = round(sr * min_length / 1000 / self.hop_size)
-        self.min_interval = round(min_interval / self.hop_size)
-        self.max_sil_kept = round(sr * max_sil_kept / 1000 / self.hop_size)
+        self.min_length = max(1, round(sr * min_length / 1000 / self.hop_size))
+        self.min_interval = max(1, round(min_interval / self.hop_size))
+        self.max_sil_kept = max(1, round(sr * max_sil_kept / 1000 / self.hop_size))
 
     def _apply_slice(self, waveform, begin, end):
         if len(waveform.shape) > 1:
@@ -100,6 +111,8 @@ class Slicer:
         rms_list = get_rms(
             y=samples, frame_length=self.win_size, hop_length=self.hop_size
         ).squeeze(0)
+        if rms_list.ndim == 0 or rms_list.shape[0] == 0:
+            return [waveform]
         sil_tags = []
         silence_start = None
         clip_start = 0

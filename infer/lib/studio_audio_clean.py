@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # ==============================================================================
-# 1. Date     : 20/12/2569 BE (20 December 2026 CE)
+# 1. Date     : 21/12/2569 BE (21 December 2026 CE)
 # 2. File     : studio_audio_clean.py
-# 3. Version  : 1.3
+# 3. Version  : 1.4
 # 4. Credits  : Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
 #               Original by DELTA SYNTH
 # 5. Location : infer\lib\studio_audio_clean.py
@@ -10,6 +10,7 @@
 #    - [v1.0] ระบบทำความสะอาดเสียงร้องระดับสตูดิโอ (HPF, de-plosive, MAD de-click, STFT denoise, soft-knee polish)
 #    - [v1.2] ยืนยันเอาต์พุต float32 ที่ไม่มี NaN/Inf หลัง ISTFT และคงค่า DSP สตูดิโอทั้งหมด
 #    - [v1.3] ปรับ Header เป็นมาตรฐาน 6 ช่อง DELTA SYNTH และเพิ่มการป้องกัน peak อินพุตผิดสเกลใน studio_vocal_polish
+#    - [v1.4] ตรวจช่วงความถี่ bandpass ก่อนเรียก signal.butter และป้องกันสัญญาณ int16 เกินสเกลใน studio_vocal_polish
 # ==============================================================================
 
 import numpy as np
@@ -39,13 +40,12 @@ def remove_dc_and_wind_plosives(audio: np.ndarray, sr: int, cutoff_hz: float = 7
     sos_hp = signal.butter(5, norm_cutoff, btype="highpass", output="sos")
     cleaned = signal.sosfiltfilt(sos_hp, audio).astype(np.float32)
 
-    if sr >= 8000 and cleaned.size >= int(sr * 0.05):
-        sos_low = signal.butter(
-            3, [norm_cutoff, min(140.0 / nyq, 0.48)], btype="bandpass", output="sos"
-        )
-        sos_mid = signal.butter(
-            3, [min(250.0 / nyq, 0.48), min(3500.0 / nyq, 0.49)], btype="bandpass", output="sos"
-        )
+    low_hi = min(140.0 / nyq, 0.48)
+    mid_lo = min(250.0 / nyq, 0.45)
+    mid_hi = min(3500.0 / nyq, 0.49)
+    if sr >= 8000 and cleaned.size >= int(sr * 0.05) and norm_cutoff < low_hi and mid_lo < mid_hi:
+        sos_low = signal.butter(3, [norm_cutoff, low_hi], btype="bandpass", output="sos")
+        sos_mid = signal.butter(3, [mid_lo, mid_hi], btype="bandpass", output="sos")
 
         low_band = signal.sosfiltfilt(sos_low, cleaned)
         mid_band = signal.sosfiltfilt(sos_mid, cleaned)
@@ -156,6 +156,9 @@ def studio_vocal_polish(audio: np.ndarray, drive: float = 1.04) -> np.ndarray:
         return audio
     x = sanitize_audio(audio)
     peak = float(np.abs(x).max())
+    if peak > 10.0:
+        x = x / 32768.0
+        peak = float(np.abs(x).max())
     if peak <= 0.90:
         return x
     knee = 0.90

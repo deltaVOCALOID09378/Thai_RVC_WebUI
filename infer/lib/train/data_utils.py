@@ -3,16 +3,18 @@
 # File: data_utils.py
 # Path: infer\lib\train\data_utils.py
 # Description: RVC WebUI Core Module / โมดูลหลัก RVC WebUI
-# Version: 1.4
+# Version: 1.5
 # Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
 # [ Original by "RVC-Project" ]
 # ==============================================================================
-# Date: 18/12/2569 BE (18 December 2026 CE)
+# Date: 22/12/2569 BE (22 December 2026 CE)
 # Changes:
 #   - v1.4: Remove bare except clauses, add PyTorch 2.6+ safe torch.load(weights_only=False)
 #           and atomic .spec.pt saving, guard missing audio files in _filter(),
 #           align pitch/pitchf lengths with phone/spec, and avoid mutating caller
 #           boundaries list in DistributedBucketSampler.
+#   - v1.5: Validate cached .spec.pt scale/finiteness and auto-regenerate corrupted
+#           un-normalized int16 spectrogram caches (spec.max >= 2000.0).
 
 import logging
 import os
@@ -27,6 +29,15 @@ from infer.lib.train.mel_processing import spectrogram_torch
 from infer.lib.train.utils import load_filepaths_and_text, load_wav_to_torch
 
 logger = logging.getLogger(__name__)
+
+
+def _is_valid_cached_spec(spec) -> bool:
+    """ตรวจสอบว่าไฟล์แคช .spec.pt มีสเกลถูกต้อง (ไม่ติดสเกล int16 เกิน 2000 และไม่มี NaN/Inf)"""
+    if not isinstance(spec, torch.Tensor) or spec.ndim != 2 or spec.numel() == 0:
+        return False
+    if not bool(torch.isfinite(spec).all()):
+        return False
+    return float(spec.max().item()) < 2000.0
 
 
 def _atomic_save_tensor(tensor: torch.Tensor, target_path: str) -> None:
@@ -142,7 +153,12 @@ class TextAudioLoaderMultiNSFsid(torch.utils.data.Dataset):
         spec = None
         if os.path.exists(spec_filename):
             try:
-                spec = torch.load(spec_filename, map_location="cpu", weights_only=False)
+                loaded_spec = torch.load(spec_filename, map_location="cpu", weights_only=False)
+                if _is_valid_cached_spec(loaded_spec):
+                    spec = loaded_spec
+                else:
+                    logger.warning("Regenerating stale/unnormalized spec cache: %s", spec_filename)
+                    spec = None
             except Exception:
                 logger.warning("%s %s", spec_filename, traceback.format_exc())
                 spec = None
@@ -318,7 +334,12 @@ class TextAudioLoader(torch.utils.data.Dataset):
         spec = None
         if os.path.exists(spec_filename):
             try:
-                spec = torch.load(spec_filename, map_location="cpu", weights_only=False)
+                loaded_spec = torch.load(spec_filename, map_location="cpu", weights_only=False)
+                if _is_valid_cached_spec(loaded_spec):
+                    spec = loaded_spec
+                else:
+                    logger.warning("Regenerating stale/unnormalized spec cache: %s", spec_filename)
+                    spec = None
             except Exception:
                 logger.warning("%s %s", spec_filename, traceback.format_exc())
                 spec = None

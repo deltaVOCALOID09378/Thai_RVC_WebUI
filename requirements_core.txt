@@ -1,85 +1,83 @@
-# ==========================================
-# File: requirements_core.txt | Version: 1.1
-# Made And Checked By DELTA SYNTH & Gemini AI
-# Original by RVC Project
-# ==========================================
+# ==============================================================================
+# 1. Date     : 20/12/2569 BE (20 December 2026 CE)
+# 2. File     : requirements_core.txt
+# 3. Version  : 1.2 (Zero-Conflict Python 3.12 Pre-built Core Manifest)
+# 4. Credits  : Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
+#               Original by RVC Project
+# 5. Location : requirements_core.txt (Project Root Directory)
+# 6. Changes  :
+#    - [v1.2] Removed invalid/broken PyPI entries (aria2, audio, directml,
+#             noise-reduction, pip, pyaudio, onnxsim sdist), replaced pyworld
+#             with pyworld-prebuilt and webrtcvad with webrtcvad-wheels,
+#             aligned setuptools>=77.0.3,<81, omegaconf==2.3.0, PyYAML>=6.0.1,
+#             numpy==1.26.4, ml_dtypes<0.6, and httpx>=0.24.1,<0.28.0.
+# ==============================================================================
 
 --index-url https://pypi.org/simple
 
 # Core & Packaging
-setuptools
-wheel>=0.45,<1
-packaging>=24.0
+setuptools>=77.0.3,<81
+wheel>=0.45.0,<0.46
+packaging>=24.0,<25.0
+backports.tarfile>=1.2.0
 
 # Math & Data Processing
-numpy>=1.26.4,<2
-scipy>=1.13.1,<2
-scikit-learn>=1.6.0,<2
-einops>=0.8.0,<1
-faiss-cpu>=1.13.0,<2
+numpy==1.26.4
+ml_dtypes>=0.5.4,<0.6.0
+scipy>=1.13.1,<2.0.0
+scikit-learn>=1.3.0,<2.0.0
+einops>=0.7.0,<1.0.0
+faiss-cpu>=1.8.0,<2.0.0
 
 # Audio & Media
-av>=15.1.0,<16
-ffmpeg-python>=0.2.0,<1
-librosa<0.10.0
-praat-parselmouth==0.4.3
-sounddevice>=0.5.0,<1
-soundfile>=0.13.0,<1
-resampy
-pyworld>=0.3.5
+av>=12.0.0,<16
+ffmpeg-python>=0.2.0,<1.0.0
+librosa>=0.9.1,<0.11.0
+praat-parselmouth>=0.4.3
+sounddevice>=0.4.6,<1.0.0
+soundfile>=0.12.1,<1.0.0
+resampy>=0.4.2
+pyworld-prebuilt>=0.3.4
 
 # Machine Learning & Models
-local-attention>=1.11.0,<2
-torchfcpe>=0.0.4,<0.1
-transformers>=4.49.0,<4.50
+local-attention>=1.9.0,<2.0.0
+torchfcpe>=0.0.4,<0.1.0
+transformers>=4.40.0,<4.50.0
+antlr4-python3-runtime==4.9.3
+omegaconf==2.3.0
+hydra-core>=1.3.2
 lightning~=2.3.0
-onnx~=1.16.0
-onnxsim>=0.4.36
+onnx>=1.16.0
+onnxruntime
 torchmetrics
 
 # Utilities, Downloads & UI
-aria2
 click
 FreeSimpleGUI>=5.1.0,<5.2
 h5py
-matplotlib>=3.8.2,<4
-networkx>=3.2.0,<4
-opencv-python-headless>=4.10.0,<5
-PyYAML>=6.0.1
-tensorboard>=2.19.0
+matplotlib>=3.8.2,<4.0.0
+networkx>=3.2.0,<4.0.0
+opencv-python-headless>=4.10.0,<5.0.0
+PyYAML>=6.0.1,<7.0
+tensorboard>=2.15.0
 tensorboardX
-tqdm>=4.67.0,<5
-MonkeyType==23.3.0
-coloredlogs>=15.0,<16
+tqdm>=4.66.0,<5.0.0
+coloredlogs>=15.0,<16.0
 
 # Web & API
-gradio
-altair>=4.2.0,<5
-anyio>=3.6.2,<4
-fastapi>=0.88.0,<0.100
-httpx>=0.23.0,<0.24
-markdown-it-py>=2.2.0,<3
-mdit-py-plugins>=0.3.3,<0.4
-pydantic>=1.10.13,<2
-pyparsing>=3.0.9,<3.1
-starlette>=0.22.0,<0.28
-uvicorn>=0.20.0,<0.23
-websockets>=10.4,<11
-fairseq
+gradio==3.34.0
+gradio-client==0.2.7
+altair>=4.2.0,<5.0.0
+anyio>=3.6.2,<4.0.0
+fastapi>=0.95.0,<0.112.0
+httpx>=0.24.1,<0.28.0
+markdown-it-py>=2.2.0,<3.0.0
+mdit-py-plugins>=0.3.3,<0.4.0
+pydantic>=1.10.17,<2.0.0
+pyparsing>=3.0.9,<3.2.0
+uvicorn>=0.21.1
+websockets>=10.4,<13.0
 
-uv
-pyaudio
-noise-reduction
-audio
-directml
-onnxruntime
-pip
-
-# --- DiffSinger Training (openvpi/DiffSinger) ---
-# ไลบรารีด้านล่างนี้เป็นชุดที่ openvpi/DiffSinger ต้องใช้เพิ่มเติมจาก RVC
-# ควรตรวจสอบกับ requirements.txt ของ DiffSinger เวอร์ชันที่ติดตั้งจริงอีกครั้ง
-pytorch-lightning
-praat-parselmouth
-resampy
-webrtcvad
+# --- DiffSinger Extra Utilities ---
+webrtcvad-wheels
 g2p-en

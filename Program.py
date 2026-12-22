@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # ==============================================================================
-# 1. Date     : 20/12/2569 BE (20 December 2026 CE)
+# 1. Date     : 22/12/2569 BE (22 December 2026 CE)
 # 2. File     : Program.py
-# 3. Version  : 5.3
+# 3. Version  : 5.5
 # 4. Credits  : Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
 #               Original by RVC-Project
 # 5. Location : Program.py (Project Root Directory)
@@ -26,6 +26,10 @@
 #            filtering, and improved _find_available_port bind check.
 #    - v5.2: Guarded optional python-dotenv import with actionable warning and
 #            lightweight built-in .env fallback so missing dotenv never aborts boot.
+#    - v5.5: Prevent duplicate/zombie training subprocesses with active train tracker and Stop Training
+#            button, auto-sync logs/<exp>/config.json on SR/version changes, eliminate duplicate log lines
+#            in preprocess/extract logs while keeping stderr capture, and sync startup Pretrained G/D
+#            defaults with restored session settings.
 # ==============================================================================
 
 import argparse
@@ -780,6 +784,103 @@ def if_done_multi(done, ps):
     done[0] = True
 
 
+def _clean_stem(filename: str) -> str:
+    """ตัดนามสกุล .wav.npy / .npy / .wav ออกให้เหลือชื่อสเต็มเดียวกันทุกโฟลเดอร์"""
+    base = os.path.basename(filename)
+    low = base.lower()
+    if low.endswith(".wav.npy"):
+        return base[:-8]
+    if low.endswith(".npy"):
+        return base[:-4]
+    if low.endswith(".wav"):
+        return base[:-4]
+    return os.path.splitext(base)[0]
+
+
+_active_train_lock = threading.Lock()
+_active_train_proc = None
+
+
+def stop_active_training() -> str:
+    """หยุดโปรเซสการฝึกสอน RVC ที่กำลังทำงานอยู่ทันที ป้องกันโปรเซสซ้อนทับกัน"""
+    global _active_train_proc
+    with _active_train_lock:
+        proc = _active_train_proc
+        _active_train_proc = None
+    if proc is None or proc.poll() is not None:
+        return "ℹ️ [INF] ขณะนี้ไม่มีโปรเซสฝึกสอน RVC ที่กำลังทำงานอยู่"
+    try:
+        if os.name == "nt":
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                capture_output=True,
+                check=False,
+            )
+        else:
+            proc.terminate()
+            sleep(0.2)
+            if proc.poll() is None:
+                proc.kill()
+    except OSError:
+        pass
+    finally:
+        subproc_mgr.unregister(proc)
+    return f"🛑 [STOP] หยุดโปรเซสฝึกสอน RVC (PID={proc.pid}) เรียบร้อยแล้ว"
+
+
+def _run_logged_subprocess(cmd, log_path: str, cwd: str = None, capture_stdout_to_log: bool = True):
+    """เปิดโปรเซสย่อยแบบ unbuffered พร้อมส่งต่อ stdout/stderr ลงไฟล์ Log ทันทีป้องกันหน้าจอนิ่งเงียบ"""
+    run_cmd = list(cmd)
+    if run_cmd and run_cmd[0] == PYTHON_EXE and "-u" not in run_cmd[1:3]:
+        run_cmd.insert(1, "-u")
+    env = os.environ.copy()
+    env["PYTHONUNBUFFERED"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONUTF8"] = "1"
+    if capture_stdout_to_log:
+        popen_stdout = subprocess.PIPE
+        popen_stderr = subprocess.STDOUT
+    else:
+        popen_stdout = subprocess.DEVNULL
+        popen_stderr = subprocess.PIPE
+
+    p = subproc_mgr.register(
+        Popen(
+            run_cmd,
+            cwd=cwd or now_dir,
+            stdout=popen_stdout,
+            stderr=popen_stderr,
+            bufsize=1,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+        )
+    )
+
+    stream_to_pump = p.stdout if capture_stdout_to_log else p.stderr
+
+    def _pump():
+        try:
+            if stream_to_pump is None:
+                return
+            with open(log_path, "a", encoding="utf-8", errors="replace") as lf:
+                for line in stream_to_pump:
+                    lf.write(line)
+                    lf.flush()
+        except OSError:
+            pass
+        finally:
+            if stream_to_pump is not None:
+                try:
+                    stream_to_pump.close()
+                except OSError:
+                    pass
+
+    threading.Thread(target=_pump, daemon=True).start()
+    return p
+
+
 def clean_dataset_folder(dataset_dir):
     """ตรวจสอบและนับจำนวนไฟล์ที่ไม่ใช่ไฟล์เสียงหรือไฟล์คำอธิบายโดยไม่ลบไฟล์ต้นฉบับของผู้ใช้"""
     valid_exts = {".wav", ".flac", ".ogg", ".mp3", ".m4a", ".aac", ".aiff"}
@@ -835,7 +936,7 @@ def preprocess_dataset(trainset_dir, exp_dir, sr, n_p):
         f"{per:.1f}",
     ]
     PoliteLogger.train_event("TRAIN_START", f"เริ่มเตรียมข้อมูลและคลีนเสียงสตูดิโอ (Preprocess): โปรเจกต์ {exp_dir} | SR={sr} | Threads={n_p}", f"CMD: {cmd}", context="TrainPreprocess")
-    p = subproc_mgr.register(Popen(cmd, cwd=now_dir))
+    p = _run_logged_subprocess(cmd, log_path, cwd=now_dir, capture_stdout_to_log=False)
     done = [False]
     threading.Thread(target=if_done, args=(done, p), daemon=True).start()
     while not done[0]:
@@ -877,7 +978,7 @@ def extract_f0_feature(gpus, n_p, f0method, if_f0, exp_dir, version19, gpus_rmvp
                 str(f0method),
             ]
             PoliteLogger.train_event("TRAIN_STAGE", f"เริ่มสกัดระดับเสียง Pitch ({f0method}) สำหรับโปรเจกต์ {exp_dir}", f"CMD: {cmd}", context="TrainExtractF0")
-            p = subproc_mgr.register(Popen(cmd, cwd=now_dir))
+            p = _run_logged_subprocess(cmd, log_path, cwd=now_dir, capture_stdout_to_log=False)
             f0_procs = [p]
             done = [False]
             threading.Thread(target=if_done, args=(done, p), daemon=True).start()
@@ -897,7 +998,7 @@ def extract_f0_feature(gpus, n_p, f0method, if_f0, exp_dir, version19, gpus_rmvp
                         str(config.is_half),
                     ]
                     PoliteLogger.train_event("TRAIN_STAGE", f"เริ่มสกัดระดับเสียง RMVPE (GPU) สำหรับ {exp_dir}", f"CMD: {cmd}", context="TrainExtractF0")
-                    ps.append(subproc_mgr.register(Popen(cmd, cwd=now_dir)))
+                    ps.append(_run_logged_subprocess(cmd, log_path, cwd=now_dir, capture_stdout_to_log=False))
                 f0_procs = ps
                 done = [False]
                 threading.Thread(target=if_done_multi, args=(done, ps), daemon=True).start()
@@ -908,7 +1009,7 @@ def extract_f0_feature(gpus, n_p, f0method, if_f0, exp_dir, version19, gpus_rmvp
                     exp_path,
                 ]
                 PoliteLogger.train_event("TRAIN_STAGE", f"เริ่มสกัดระดับเสียง RMVPE (DirectML) สำหรับ {exp_dir}", f"CMD: {cmd}", context="TrainExtractF0")
-                p = subproc_mgr.register(Popen(cmd, cwd=now_dir))
+                p = _run_logged_subprocess(cmd, log_path, cwd=now_dir, capture_stdout_to_log=False)
                 f0_procs = [p]
                 done = [False]
                 threading.Thread(target=if_done, args=(done, p), daemon=True).start()
@@ -937,7 +1038,7 @@ def extract_f0_feature(gpus, n_p, f0method, if_f0, exp_dir, version19, gpus_rmvp
             str(version19),
         ]
         PoliteLogger.train_event("TRAIN_STAGE", f"เริ่มสกัดคุณลักษณะเสียง HuBERT ({version19}) สำหรับโปรเจกต์ {exp_dir}", f"CMD: {cmd}", context="TrainExtractFeature")
-        ps.append(subproc_mgr.register(Popen(cmd, cwd=now_dir)))
+        ps.append(_run_logged_subprocess(cmd, log_path, cwd=now_dir, capture_stdout_to_log=False))
 
     done = [False]
     threading.Thread(target=if_done_multi, args=(done, ps), daemon=True).start()
@@ -996,22 +1097,37 @@ def click_train(
         yield "❌ [ERR] ไม่พบข้อมูลที่เตรียมไว้หรือคุณลักษณะเสียง กรุณารันขั้นตอนที่ 1 และ 2 ก่อน"
         return
 
+    gt_stems = {_clean_stem(n) for n in os.listdir(gt_wavs_dir) if n.lower().endswith(".wav")}
+    fea_stems = {_clean_stem(n) for n in os.listdir(feature_dir) if n.lower().endswith(".npy")}
     if if_f0_3:
         f0_dir = os.path.join(exp_dir, "2a_f0")
         f0nsf_dir = os.path.join(exp_dir, "2b-f0nsf")
         if not os.path.exists(f0_dir) or not os.path.exists(f0nsf_dir):
             yield "❌ [ERR] ไม่พบไฟล์ระดับเสียง (F0) กรุณารันขั้นตอนสกัดคุณลักษณะเสียงก่อน"
             return
-        common_names = (
-            set(os.path.splitext(n)[0] for n in os.listdir(gt_wavs_dir))
-            & set(os.path.splitext(n)[0] for n in os.listdir(feature_dir))
-            & set(os.path.splitext(n)[0] for n in os.listdir(f0_dir))
-            & set(os.path.splitext(n)[0] for n in os.listdir(f0nsf_dir))
-        )
+        f0_stems = {_clean_stem(n) for n in os.listdir(f0_dir) if n.lower().endswith(".npy")}
+        f0nsf_stems = {_clean_stem(n) for n in os.listdir(f0nsf_dir) if n.lower().endswith(".npy")}
+        common_names = gt_stems & fea_stems & f0_stems & f0nsf_stems
+        if not common_names:
+            msg = (
+                f"❌ [ERR] ไม่พบคู่ไฟล์เสียงที่ครบทั้ง 4 โฟลเดอร์สำหรับ '{exp_name}' "
+                f"(0_gt_wavs={len(gt_stems)}, 3_feature={len(fea_stems)}, "
+                f"2a_f0={len(f0_stems)}, 2b-f0nsf={len(f0nsf_stems)}) — "
+                "กรุณารันขั้นตอนที่ 1 (Preprocess) และ 2 (สกัด F0/Feature) หรือเช็คว่าเลือก v1/v2 ตรงกัน"
+            )
+            PoliteLogger.train_event("ERROR", msg, context="TrainModel")
+            yield msg
+            return
     else:
-        common_names = set(os.path.splitext(n)[0] for n in os.listdir(gt_wavs_dir)) & set(
-            os.path.splitext(n)[0] for n in os.listdir(feature_dir)
-        )
+        common_names = gt_stems & fea_stems
+        if not common_names:
+            msg = (
+                f"❌ [ERR] ไม่พบคู่ไฟล์เสียงระหว่าง 0_gt_wavs ({len(gt_stems)}) และ "
+                f"3_feature ({len(fea_stems)}) สำหรับ '{exp_name}' — กรุณารันขั้นตอนที่ 1 และ 2 ก่อน"
+            )
+            PoliteLogger.train_event("ERROR", msg, context="TrainModel")
+            yield msg
+            return
 
     opt = []
     gt_posix = gt_wavs_dir.replace("\\", "/")
@@ -1048,10 +1164,23 @@ def click_train(
     config_path = f"v1/{sr2}.json" if version19 == "v1" or sr2 == "40k" else f"v2/{sr2}.json"
     if config_path not in config.json_config:
         config_path = "v2/40k.json" if "v2/40k.json" in config.json_config else next(iter(config.json_config))
+    selected_cfg = config.json_config[config_path]
     config_save_path = os.path.join(exp_dir, "config.json")
-    if not pathlib.Path(config_save_path).exists():
+    need_write_cfg = not pathlib.Path(config_save_path).exists()
+    if not need_write_cfg:
+        try:
+            with open(config_save_path, "r", encoding="utf-8") as f:
+                existing_cfg = json.load(f)
+            if (
+                existing_cfg.get("data", {}).get("sampling_rate") != selected_cfg.get("data", {}).get("sampling_rate")
+                or existing_cfg.get("model", {}).get("upsample_rates") != selected_cfg.get("model", {}).get("upsample_rates")
+            ):
+                need_write_cfg = True
+        except (OSError, ValueError, TypeError):
+            need_write_cfg = True
+    if need_write_cfg:
         with open(config_save_path, "w", encoding="utf-8") as f:
-            json.dump(config.json_config[config_path], f, ensure_ascii=False, indent=4, sort_keys=True)
+            json.dump(selected_cfg, f, ensure_ascii=False, indent=4, sort_keys=True)
             f.write("\n")
 
     cmd = [
@@ -1078,26 +1207,56 @@ def click_train(
     PoliteLogger.train_event("TRAIN_START", f"เริ่มฝึกสอนโมเดล RVC เต็มระบบ: {exp_dir1} | SR={sr2} | {version19} | Epochs={total_epoch11} | Batch={batch_size12}", f"CMD: {cmd}", context="TrainModel")
 
     log_file = os.path.join(exp_dir, "train.log")
+    init_banner = (
+        f"🚀 [START] เริ่มฝึกสอนโมเดล '{exp_name}' | คู่เสียงจริง {len(common_names)} ไฟล์ | "
+        f"{version19} {sr2} | Epochs={total_epoch11} | Batch={batch_size12}\n"
+        "⏳ [INIT] กำลังเปิดโปรเซสฝึกสอนและโหลด PyTorch/Pretrained Model..."
+    )
     with open(log_file, "w", encoding="utf-8") as f:
-        f.write("")
+        f.write(init_banner + "\n")
+    yield init_banner
 
-    p = subproc_mgr.register(Popen(cmd, cwd=now_dir))
+    # ป้องกันโปรเซสฝึกสอนเดิมค้างและแย่งทรัพยากร/เขียนทับ train.log
+    global _active_train_proc
+    with _active_train_lock:
+        prev_proc = _active_train_proc
+    if prev_proc is not None and prev_proc.poll() is None:
+        stop_active_training()
+        sleep(0.3)
+
+    p = _run_logged_subprocess(cmd, log_file, cwd=now_dir)
+    with _active_train_lock:
+        _active_train_proc = p
     done = [False]
     threading.Thread(target=if_done, args=(done, p), daemon=True).start()
 
-    while not done[0]:
-        yield _tail_log_file(log_file, max_lines=150)
-        sleep(1)
+    elapsed_sec = 0
+    try:
+        while not done[0]:
+            sleep(1)
+            elapsed_sec += 1
+            live_text = _tail_log_file(log_file, max_lines=150).strip()
+            if not live_text:
+                live_text = init_banner
+            # แสดงเวลาทำงานปัจจุบันทุกวินาทีเพื่อให้เห็นความคืบหน้าชัดเจนแม้ช่วงกำลังโหลดโมเดล
+            status_footer = f"\n⏱️ [ALIVE] โปรเซสกำลังทำงาน (PID={p.pid} | ผ่านไปแล้ว {elapsed_sec} วินาที)..."
+            yield live_text + status_footer
+    finally:
+        with _active_train_lock:
+            if _active_train_proc is p:
+                _active_train_proc = None
 
-    final_log = _tail_log_file(log_file, max_lines=150)
+    # รอให้ pipe thread flush บรรทัดสุดท้ายลง train.log
+    sleep(0.3)
+    final_log = _tail_log_file(log_file, max_lines=150).strip()
     if p.returncode not in (0, None):
-        err_tail = f"\n\n❌ [ERR] การฝึกสอนโมเดล RVC ล้มเหลว (Train Exit Code: {p.returncode})"
-        yield (final_log + err_tail) if final_log else err_tail.strip()
-    elif final_log:
-        yield final_log + "\n\n🟢 [INF] การฝึกสอนโมเดล RVC เสร็จสมบูรณ์ (RVC Training Finished)"
+        err_tail = f"❌ [ERR] การฝึกสอนโมเดล RVC ล้มเหลว (Train Exit Code: {p.returncode})"
+        PoliteLogger.train_event("ERROR", err_tail, final_log[-300:] if final_log else "", context="TrainModel")
+        yield (final_log + "\n\n" + err_tail) if final_log else err_tail
     else:
-        yield "🟢 [INF] การฝึกสอนโมเดล RVC เสร็จสมบูรณ์ (RVC Training Finished)"
-
+        done_msg = f"🟢 [INF] การฝึกสอนโมเดล RVC '{exp_name}' เสร็จสมบูรณ์ (RVC Training Finished | ใช้เวลา {elapsed_sec} วินาที)"
+        PoliteLogger.train_event("TRAIN_DONE", done_msg, context="TrainModel")
+        yield (final_log + "\n\n" + done_msg) if final_log else done_msg
 
 def train_index(exp_dir1, version19):
     """สร้างไฟล์ดัชนีคุณลักษณะ (.index) สำหรับโมเดล RVC"""
@@ -2096,7 +2255,14 @@ with gr.Blocks(title="DELTA RVC Studio (Thai RVC Master v4.8)", css=custom_theme
                         label="บันทึกไฟล์น้ำหนักเป็นระยะ? (Save weights periodically?)", choices=["Yes", "No"], value="Yes", interactive=True
                     )
 
-                default_g, default_d = get_pretrained_models("_v2", "f0", "40k")
+                _init_ver = session_mgr.get_value("version19", "v2")
+                _init_f0 = session_mgr.get_value("if_f0_3", True)
+                _init_sr = session_mgr.get_value("sr2", "40k")
+                default_g, default_d = get_pretrained_models(
+                    "_v2" if _init_ver == "v2" else "",
+                    "f0" if _init_f0 else "",
+                    _init_sr,
+                )
                 with gr.Row():
                     pretrained_G14 = gr.Textbox(
                         label="โมเดลพื้นฐาน G (Pretrained G)", value=default_g, interactive=True
@@ -2117,9 +2283,17 @@ with gr.Blocks(title="DELTA RVC Studio (Thai RVC Master v4.8)", css=custom_theme
                     )
 
                     but3 = gr.Button("🚀 เริ่มฝึกสอนโมเดล (Train Model)", variant="primary")
+                    but_stop_train = gr.Button("🛑 หยุดการฝึกสอน (Stop Training)", variant="stop")
                     but4 = gr.Button("📈 ฝึกสอนดัชนีคุณลักษณะ (Train Feature Index)", variant="primary")
                     but5 = gr.Button("⚡ ฝึกสอนอัตโนมัติแบบครบวงจร (One-Click Training)", variant="primary")
                     info3 = gr.Textbox(label="สถานะการเทรนโมเดลเต็มระบบ (Full-System Training Console)", value="", lines=10, max_lines=16, elem_classes=["delta-console-box"])
+
+                    but_stop_train.click(
+                        fn=stop_active_training,
+                        inputs=[],
+                        outputs=[info3],
+                        queue=False,
+                    )
 
                     but3.click(
                         click_train,

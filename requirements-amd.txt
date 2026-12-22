@@ -1,18 +1,32 @@
-# ==========================================
-# File: requirements-amd.txt | Version: 1.8
-# Made And Checked By DELTA SYNTH [ Patiphat Wongyai ] & All Code Agentic AI Engine
-# Original by [ RVC Project ]
-# ==========================================
-tensorflow-rocm
-joblib>=1.1.0
-numba==0.56.4
-numpy==1.23.5
-scipy
-librosa==0.9.1
-llvmlite==0.39.0
-fairseq==0.12.2
-faiss-cpu==1.7.3
+# ==============================================================================
+# 1. Date     : 20/12/2569 BE (20 December 2026 CE)
+# 2. File     : requirements-amd.txt
+# 3. Version  : 1.9 (Python 3.10/3.12 AMD DirectML Zero-Conflict Manifest)
+# 4. Credits  : Made And Checked By DELTA SYNTH [ Patiphat Wongyai ] & All Code Agentic AI Engine
+#               Original by [ RVC Project ]
+# 5. Location : requirements-amd.txt (Project Root Directory)
+# 6. Changes  :
+#    - [v1.9] Replaced Python 3.12-incompatible pins (numpy==1.23.5, numba==0.56.4,
+#             llvmlite==0.39.0, pyworld==0.3.2, omegaconf==2.0.6, hydra-core==1.0.7,
+#             Linux-only tensorflow-rocm, onnxruntime-gpu) with Windows AMD DirectML
+#             and Python 3.12-compatible pre-built wheels (onnxruntime-directml,
+#             pyworld-prebuilt, omegaconf==2.3.0, setuptools>=77.0.3,<81).
+# ==============================================================================
+setuptools>=77.0.3,<81
+backports.tarfile>=1.2.0
+joblib>=1.2.0
+numpy==1.26.4
+ml_dtypes>=0.5.4,<0.6.0
+numba>=0.59.0; python_version >= "3.12"
+numba>=0.56.4; python_version < "3.12"
+llvmlite>=0.42.0; python_version >= "3.12"
+llvmlite>=0.39.0; python_version < "3.12"
+scipy>=1.11.4,<2.0.0
+librosa>=0.9.1,<0.11.0
+faiss-cpu>=1.8.0; python_version >= "3.12"
+faiss-cpu>=1.7.3; python_version < "3.12"
 gradio==3.34.0
+gradio-client==0.2.7
 Cython
 pydub>=0.25.1
 soundfile>=0.12.1
@@ -23,18 +37,18 @@ json5
 Markdown
 matplotlib>=3.7.0
 matplotlib-inline>=0.1.3
-praat-parselmouth>=0.4.2
+praat-parselmouth>=0.4.3
 Pillow>=9.1.1
 resampy>=0.4.2
-scikit-learn
+scikit-learn>=1.3.0
 tensorboard
-tqdm>=4.63.1
+tqdm>=4.66.0
 tornado>=6.1
 Werkzeug>=2.2.3
 uc-micro-py>=1.0.1
-sympy>=1.11.1
+sympy>=1.12.0
 tabulate>=0.8.10
-PyYAML>=6.0
+PyYAML>=6.0.1,<7.0
 pyasn1>=0.4.8
 pyasn1-modules>=0.2.8
 fsspec>=2022.11.0
@@ -42,15 +56,16 @@ absl-py>=1.2.0
 audioread
 uvicorn>=0.21.1
 colorama>=0.4.5
-pyworld==0.3.2
-httpx
-onnxruntime
-onnxruntime-gpu
+pyworld-prebuilt>=0.3.4
+httpx>=0.24.1,<0.28.0
+onnxruntime-directml
 torchcrepe==0.0.20
-fastapi==0.88
-ffmpy==0.3.1
+fastapi>=0.95.0,<0.112.0
+pydantic>=1.10.17,<2.0.0
+ffmpy>=0.3.1
 python-dotenv>=1.0.0
-av
-torchfcpe
-omegaconf==2.0.6
-hydra-core==1.0.7
+av>=12.0.0,<16
+torchfcpe>=0.0.4
+antlr4-python3-runtime==4.9.3
+omegaconf==2.3.0
+hydra-core>=1.3.2

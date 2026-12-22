@@ -3,11 +3,11 @@
 # File: preprocess.py
 # Path: infer\modules\train\preprocess.py
 # Description: RVC WebUI Core Module / โมดูลหลัก RVC WebUI
-# Version: 3.3
+# Version: 3.5
 # Made And Checked By DELTA SYNTH & Gemini AI
 # Original by RVC-Project
 # ==============================================================================
-# Date: 18/12/2569 BE (18 December 2026 CE)
+# Date: 22/12/2569 BE (22 December 2026 CE)
 # Changes:
 #   - v2.6: Studio audio clean, Hann fade boundary click elimination, soxr_vhq resampling.
 #   - v2.8: Preserve full vocal identity across all dataset styles (soft/dynamic/loud),
@@ -19,6 +19,13 @@
 #           skip unrelated files immediately, and add vocal-only spectral/silence gate.
 #   - v3.2: Guard sys.argv & log handle against Windows multiprocessing spawn re-import,
 #           smooth 8ms Hann edge fade to prevent slice clicks, and remove unused imports.
+#   - v3.4: Restore original RVC soft peak normalization (max=0.9, alpha=0.75) in norm_write
+#           and relax _is_valid_vocal_segment thresholds so soft/breathy Thai vocals match
+#           original RVC loudness and are not over-filtered.
+#   - v3.5: Align 1:1 with All RVC Original Code.md: write float32 WAVs atomically (zero
+#           16-bit quantization loss), load audio directly via load_audio() + 5th-order 48Hz
+#           high-pass filter (butter N=5, Wn=48), original Slicer (-42dB/1500/400/15/500),
+#           and remove over-filtering vocal gate while preserving atomic I/O & mute guards.
 
 import ctypes
 import multiprocessing
@@ -107,14 +114,16 @@ def _float_to_pcm16(data: np.ndarray) -> np.ndarray:
 
 
 def _atomic_write_wav(target_path: str, sample_rate: int, data: np.ndarray) -> None:
-    """เขียนไฟล์ WAV แบบ 16-bit PCM (int16) ด้วยวิธี Atomic ป้องกันไฟล์เสียหากถูกขัดจังหวะ"""
+    """เขียนไฟล์ WAV แบบ float32 [-1.0, 1.0] ตามมาตรฐาน RVC ต้นฉบับด้วยวิธี Atomic ป้องกันไฟล์เสีย"""
     target_dir = os.path.dirname(target_path)
     os.makedirs(target_dir, exist_ok=True)
     fd, tmp_path = tempfile.mkstemp(suffix=".tmp.wav", dir=target_dir)
     os.close(fd)
     try:
-        pcm16_data = data if data.dtype == np.int16 else _float_to_pcm16(data)
-        wavfile.write(tmp_path, int(sample_rate), pcm16_data)
+        arr = np.asarray(data, dtype=np.float32)
+        if arr.size > 0 and not np.isfinite(arr).all():
+            arr = np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0)
+        wavfile.write(tmp_path, int(sample_rate), arr)
         os.replace(tmp_path, target_path)
     except Exception:
         if os.path.exists(tmp_path):
@@ -219,17 +228,17 @@ def _is_valid_vocal_segment(audio_chunk: np.ndarray, sample_rate: int) -> bool:
     if audio_chunk is None or len(audio_chunk) < int(sample_rate * 0.45):
         return False
 
-    # 1. ตรวจระดับความดังเฉลี่ย (คัดเสียงเงียบและเสียงเบาผิดปกติออก)
+    # 1. ตรวจระดับความดังเฉลี่ย (คัดเฉพาะเสียงเงียบสนิทออก โดยไม่ตัดเสียงร้องแผ่ว/ลมหายใจ)
     rms_total = float(np.sqrt(np.mean(audio_chunk ** 2) + 1e-12))
-    if rms_total < 0.008:  # ต่ำกว่าประมาณ -42 dBFS
+    if rms_total < 0.002:  # ต่ำกว่าประมาณ -54 dBFS
         return False
 
     # 2. ตรวจสัดส่วนเฟรมที่มีเสียงจริง (ป้องกันไฟล์ที่มีแต่ช่วงเงียบยาวๆ)
     frame_len = max(256, int(sample_rate * 0.025))
     hop_len = max(128, int(sample_rate * 0.010))
     frame_rms = librosa.feature.rms(y=audio_chunk, frame_length=frame_len, hop_length=hop_len)[0]
-    active_ratio = float(np.mean(frame_rms > 0.008))
-    if active_ratio < 0.30:
+    active_ratio = float(np.mean(frame_rms > 0.002))
+    if active_ratio < 0.15:
         return False
 
     # 3. ตรวจสัดส่วนพลังงานย่านเสียงมนุษย์ (85 Hz - 4000 Hz) เทียบพลังงานรวม
@@ -238,17 +247,17 @@ def _is_valid_vocal_segment(audio_chunk: np.ndarray, sample_rate: int) -> bool:
     total_energy = float(np.sum(spectrum)) + 1e-12
     vocal_mask = (freqs >= 85.0) & (freqs <= 4000.0)
     vocal_ratio = float(np.sum(spectrum[vocal_mask])) / total_energy
-    if vocal_ratio < 0.45:
+    if vocal_ratio < 0.25:
         return False
 
     # 4. ตรวจ Spectral Flatness (เสียงรบกวน/ซ่าจะมีค่าเข้าใกล้ 1.0, เสียงร้องจะมีค่าต่ำกว่า)
     flatness = librosa.feature.spectral_flatness(y=audio_chunk, n_fft=min(2048, len(audio_chunk)))
-    if float(np.mean(flatness)) > 0.35:
+    if float(np.mean(flatness)) > 0.55:
         return False
 
     # 5. ตรวจ Zero-Crossing Rate เพื่อกันเสียงแทรกความถี่สูง/เสียงช็อต
     zcr = float(np.mean(librosa.feature.zero_crossing_rate(y=audio_chunk)))
-    if zcr > 0.35:
+    if zcr > 0.45:
         return False
 
     return True
@@ -256,32 +265,30 @@ def _is_valid_vocal_segment(audio_chunk: np.ndarray, sample_rate: int) -> bool:
 
 class PreProcess:
     def __init__(self, sr: int, exp_dir: str, per: float = 3.7):
-        # ตั้งค่า Slicer เพื่อตัดช่วงเงียบและเสียงรบกวนออก เก็บเฉพาะช่วงที่มีเสียงนักร้อง
+        # ตั้งค่า Slicer และ High-Pass Filter (48Hz, 5th-order) ตามมาตรฐาน RVC ต้นฉบับ 100%
         self.slicer = Slicer(
             sr=sr,
-            threshold=-48,
+            threshold=-42,
             min_length=1500,
-            min_interval=300,
+            min_interval=400,
             hop_size=15,
-            max_sil_kept=450,
+            max_sil_kept=500,
         )
         self.sr = int(sr)
-        # Sub-sonic rumble guard only (25Hz, 2nd-order) — preserves full bass/baritone & breath fidelity
-        self.sos_subsonic = signal.butter(N=2, Wn=25, btype="high", fs=self.sr, output="sos")
+        self.bh, self.ah = signal.butter(N=5, Wn=48, btype="high", fs=self.sr)
         self.per = per
         self.overlap = 0.3
         self.tail = self.per + self.overlap
-        self.max = 0.95  # Headroom protection (-0.45 dBFS)
+        self.max = 0.9  # Original RVC peak target (-0.9 dBFS)
         self.alpha = 0.75
         self.exp_dir = exp_dir
         self.gt_wavs_dir = os.path.join(exp_dir, "0_gt_wavs")
         self.wavs16k_dir = os.path.join(exp_dir, "1_16k_wavs")
-        self.tmp_conv_dir = os.path.join(exp_dir, "_tmp_std16_wavs")
         os.makedirs(self.exp_dir, exist_ok=True)
         os.makedirs(self.gt_wavs_dir, exist_ok=True)
         os.makedirs(self.wavs16k_dir, exist_ok=True)
 
-        # เตรียมชุดไฟล์อ้างอิง logs/mute เป็น 16-bit PCM ให้ครบทุกโฟลเดอร์ย่อย
+        # เตรียมชุดไฟล์อ้างอิง logs/mute เป็น float32 ให้ครบทุกโฟลเดอร์ย่อยตามมาตรฐาน RVC ต้นฉบับ
         logs_root = os.path.dirname(os.path.abspath(exp_dir))
         mute_root = os.path.join(logs_root, "mute")
         sr_tag = f"{self.sr // 1000}k"
@@ -289,7 +296,7 @@ class PreProcess:
 
         mute_wav_path = os.path.join(mute_root, "0_gt_wavs", f"mute{sr_tag}.wav")
         if not os.path.isfile(mute_wav_path):
-            _atomic_write_wav(mute_wav_path, self.sr, np.zeros(self.sr * 3, dtype=np.int16))
+            _atomic_write_wav(mute_wav_path, self.sr, np.zeros(self.sr * 3, dtype=np.float32))
 
         mute_f0_path = os.path.join(mute_root, "2a_f0", "mute.wav.npy")
         if not os.path.isfile(mute_f0_path):
@@ -316,24 +323,19 @@ class PreProcess:
         if tmp_max > 2.5:
             println(f"⚠️ [FILTER] ข้ามชิ้นเสียงที่ระดับสัญญาณเกินมาตรฐาน: {idx0}_{idx1} (Max: {tmp_max:.2f})")
             return False
-
-        # คัดกรองเฉพาะชิ้นเสียงที่มีเสียงนักร้องจริง (ตัดเสียงเงียบ/เสียงรบกวน/เสียงว่างเปล่าทิ้งทันที)
-        if not _is_valid_vocal_segment(tmp_audio, self.sr):
+        if tmp_max < 1e-4:
             return False
 
-        # Transparent Headroom Protection (ไม่มีการดัดแปลงเนื้อเสียง/บีบอัดไดนามิกโดยพลการ)
-        if tmp_max > 0.95:
-            tmp_audio = tmp_audio * (0.95 / tmp_max)
-
-        tmp_audio = apply_edge_fade(tmp_audio, self.sr, fade_ms=8.0)
+        # Original RVC soft loudness normalization (preserves dynamics while matching pretrained scale)
+        tmp_audio = (tmp_audio / tmp_max * (self.max * self.alpha)) + (1.0 - self.alpha) * tmp_audio
 
         gt_out = os.path.join(self.gt_wavs_dir, f"{idx0}_{idx1}.wav")
         wav16k_out = os.path.join(self.wavs16k_dir, f"{idx0}_{idx1}.wav")
 
-        # บันทึกไฟล์เสียงความละเอียดตามหน้าเว็บเป็น 16-bit PCM WAV เสมอ
-        _atomic_write_wav(gt_out, self.sr, tmp_audio)
+        # บันทึกไฟล์เสียงความละเอียดตามหน้าเว็บเป็น float32 WAV มาตรฐาน RVC ต้นฉบับ
+        _atomic_write_wav(gt_out, self.sr, tmp_audio.astype(np.float32))
 
-        # Resample ไปยัง 16kHz แล้วบันทึกเป็น 16-bit PCM WAV สำหรับ HuBERT และ F0
+        # Resample ไปยัง 16kHz แล้วบันทึกเป็น float32 WAV สำหรับ HuBERT และ F0
         try:
             tmp_audio_16k = librosa.resample(
                 tmp_audio, orig_sr=self.sr, target_sr=16000, res_type="soxr_vhq"
@@ -343,27 +345,18 @@ class PreProcess:
                 tmp_audio, orig_sr=self.sr, target_sr=16000
             )
 
-        _atomic_write_wav(wav16k_out, 16000, tmp_audio_16k)
+        _atomic_write_wav(wav16k_out, 16000, tmp_audio_16k.astype(np.float32))
         return True
 
     def pipeline(self, path: str, idx0: int) -> None:
-        std_wav_path = None
         try:
-            # ขั้นตอนบังคับ: แปลงไฟล์ต้นฉบับ (เสียงหรือวิดีโอ) เป็น WAV 16-bit PCM ตาม SR ที่เลือกบนเว็บก่อนหั่นซอย
-            std_wav_path = _convert_media_to_wav16(path, self.sr, self.tmp_conv_dir)
-            sr_read, raw_pcm = wavfile.read(std_wav_path)
-            if raw_pcm is None or len(raw_pcm) == 0:
-                println(f"⚠️ [SKIP] ไม่พบข้อมูลเสียงหลังแปลงไฟล์: {os.path.basename(path)}")
+            audio = load_audio(path, self.sr)
+            if audio is None or len(audio) == 0:
+                println(f"⚠️ [SKIP] ไม่พบข้อมูลเสียงหลังโหลดไฟล์: {os.path.basename(path)}")
                 return
 
-            if raw_pcm.ndim > 1:
-                raw_pcm = raw_pcm.mean(axis=1)
-            audio = raw_pcm.astype(np.float32) / 32768.0
-
-            # คงเนื้อเสียงร้องและลมหายใจต้นฉบับ 100% (ล้างเฉพาะ DC offset และคลื่นความถี่ต่ำกว่า 25Hz ที่หูไม่ได้ยิน)
-            audio = audio - float(np.mean(audio))
-            if len(audio) > 32:
-                audio = signal.sosfiltfilt(self.sos_subsonic, audio).astype(np.float32)
+            # ใช้ High-Pass Filter 48Hz (5th-order) ตามมาตรฐาน RVC ต้นฉบับ
+            audio = signal.lfilter(self.bh, self.ah, audio).astype(np.float32)
 
             idx1 = 0
             saved_chunks = 0
@@ -390,16 +383,10 @@ class PreProcess:
                         break
             println(
                 f"✅ [PREPROCESS] {os.path.basename(path)} -> เก็บเสียงร้อง {saved_chunks} ชิ้น "
-                f"(คัดเสียงเงียบ/รบกวนออก {filtered_chunks} ชิ้น | {self.sr}Hz 16-bit PCM)"
+                f"(ข้าม {filtered_chunks} ชิ้น | {self.sr}Hz float32 RVC Standard)"
             )
         except Exception:
             println(f"❌ [ERR] {os.path.basename(path)} -> เกิดข้อผิดพลาด:\n{traceback.format_exc()}")
-        finally:
-            if std_wav_path and os.path.exists(std_wav_path):
-                try:
-                    os.remove(std_wav_path)
-                except OSError:
-                    pass
 
     def pipeline_mp(self, infos: list) -> None:
         for path, idx0 in infos:
@@ -443,8 +430,8 @@ class PreProcess:
             # เว้นอย่างน้อย 1 CPU core ให้ระบบปฏิบัติการเพื่อป้องกันเครื่องค้าง
             safe_n_p = max(1, min(int(n_p), max(1, (os.cpu_count() or 2) - 1)))
             println(
-                f"🎙️ [DATASET] ตรวจพบไฟล์พร้อมแปลงเป็น WAV 16-bit ({self.sr} Hz, SoX 28-bit): "
-                f"{len(infos)} ไฟล์ (วิดีโอ {video_count} ไฟล์ | ประมวลผลด้วย {safe_n_p} เธรดแบบไม่หน่วงเครื่อง)"
+                f"🎙️ [DATASET] ตรวจพบไฟล์พร้อมประมวลผล ({self.sr} Hz float32 RVC Standard): "
+                f"{len(infos)} ไฟล์ (วิดีโอ {video_count} ไฟล์ | ประมวลผลด้วย {safe_n_p} เธรด)"
             )
 
             if noparallel or safe_n_p <= 1:
@@ -463,16 +450,9 @@ class PreProcess:
                     p.join()
                     p.close()
 
-            # ลบโฟลเดอร์ชั่วคราวหลังแปลงและหั่นเสร็จ
-            if os.path.isdir(self.tmp_conv_dir):
-                try:
-                    os.rmdir(self.tmp_conv_dir)
-                except OSError:
-                    pass
-
             total_gt = len([x for x in os.listdir(self.gt_wavs_dir) if x.endswith(".wav")])
             println(
-                f"📊 [SUMMARY] สร้างชิ้นเสียงร้องมาตรฐาน 16-bit PCM สำเร็จทั้งหมด {total_gt} ชิ้น (ความถี่ {self.sr} Hz)"
+                f"📊 [SUMMARY] สร้างชิ้นเสียงร้องมาตรฐาน RVC (float32) สำเร็จทั้งหมด {total_gt} ชิ้น (ความถี่ {self.sr} Hz)"
             )
         except Exception:
             println(f"❌ [ERR] กระบวนการเตรียมข้อมูลล้มเหลว:\n{traceback.format_exc()}")

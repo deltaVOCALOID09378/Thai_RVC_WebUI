@@ -1,7 +1,7 @@
 # My_Mapping — แผนที่โครงสร้างโปรเจกต์
 
 - **โปรเจกต์:** Thai_RVC_WebUI (My Computer (2)\Thai_RVC_WebUI)
-- **อัปเดตล่าสุด:** 20-12-2026 เวลา 05:07 น.
+- **อัปเดตล่าสุด:** 22-12-2026 เวลา 19:48 น.
 - **อ้างอิงแบบแผนจาก:** AGENTS.md (v6.0), About-Project.md (v7.0), SPARK_THAI_RVC_BLUEPRINT.md (v3.4.0)
 - **ไฟล์ในขอบเขตชุดอัปเดต:** 24 ไฟล์ | สแกนครบ 24/24 (100%) | ยกเว้น 6 พื้นที่พิเศษ (ดูหัวข้อ 5)
 
@@ -22,9 +22,9 @@ Thai_RVC_WebUI/                         # [Active Sync] Google Drive > My Comput
 ├── utils.py                            # ระบบ Log, Hardware Guard และ Exception Handler (v3.4)
 ├── infer/
 │   ├── modules/train/
-│   │   ├── train.py                    # ลูปฝึกสอน RVC หลัก + Pretrain v1/v2 Guard (v3.3)
+│   │   ├── train.py                    # ลูปฝึกสอน RVC หลัก + Pretrain v1/v2 Guard (v3.4)
 │   │   ├── rvc_train_utils.py          # Checkpoint & Smart Pretrain Loader (v2.0)
-│   │   ├── preprocess.py               # เตรียมชุดข้อมูลเสียง WAV + กรองไฟล์ขยะ (v3.3)
+│   │   ├── preprocess.py               # เตรียมชุดข้อมูลเสียง WAV + กรองไฟล์ขยะ (v3.4)
 │   │   ├── extract_feature_print.py    # สกัดเวกเตอร์ HuBERT/ContentVec (v3.0)
 │   │   └── extract/
 │   │       ├── extract_f0_print.py     # สกัด Pitch F0 Multi-Method (v2.7)
@@ -49,21 +49,21 @@ Thai_RVC_WebUI/                         # [Active Sync] Google Drive > My Comput
 | `Handoff.md` | Markdown | บันทึกสถานะส่งต่องานล่าสุด | v1.0 | `history/` | ทีมพัฒนา / AI Agent | Active |
 | `SPARK_THAI_RVC_BLUEPRINT.md` | Markdown | พิมพ์เขียวสถาปัตยกรรมและซิงค์ | v3.4.0 | `AGENTS.md` | ทีมพัฒนา / AI Agent | Active |
 | `.gitignore` | Config | กรองไฟล์ขยะ แคช ไบนารี และความลับ | v2.7.0 | — | Git / GitHub | Active |
-| `Start-The-Program.bat` | Batch | ตัวเปิดโปรแกรมหลัก Isolated Runtime | v3.0 | `runtime\python.exe`, `Program.py` | ผู้ใช้งาน | Active |
+| `Start-The-Program.bat` | Batch | ตัวเปิดโปรแกรมหลัก Isolated Runtime | v3.1 | `runtime\python.exe`, `Program.py` | ผู้ใช้งาน | Active |
 | `Sync_Project_From_Drive.bat` | Batch | ซิงค์โปรเจกต์จาก `My Computer (2)` | v1.2 | `runtime\python.exe` | ผู้ใช้งาน | Active |
 | `Update_From_Drive.bat` | Batch | ดึงอัปเดตไฟล์หลักจาก Google Drive | v1.4.0 | `runtime\python.exe`, Google Drive | ผู้ใช้งาน | Active |
 | `run_thai_finetune.bat` | Batch | ตัวเรียกไปป์ไลน์ Fine-Tune ภาษาไทย | v1.1 | `runtime\python.exe`, `run_thai_finetune.py` | ผู้ใช้งาน | Active |
 | `run_thai_finetune.py` | Python | ไปป์ไลน์ Preprocess -> Train -> Index | v1.3 | `preprocess.py`, `train.py`, `extract_*` | `run_thai_finetune.bat` | Active |
 | `utils.py` | Python | Log, Hardware Guard & Exception Handler | v3.4 | `configs/config.py` | `Program.py`, `infer-web.py` | Active |
-| `infer/modules/train/train.py` | Python | ลูปฝึกสอน RVC หลัก + Pretrain Guard | v3.3 | `rvc_train_utils.py`, `infer/lib/train/*` | `Program.py`, `run_thai_finetune.py` | Active |
-| `infer/modules/train/rvc_train_utils.py` | Python | Checkpoint, Smart Pretrain & Auto-Rebuild Filelist | v2.1 | `torch` | `train.py` | Active |
-| `infer/modules/train/preprocess.py` | Python | แบ่งช่วงและทำความสะอาดเสียง WAV | v3.3 | `scipy`, `librosa`, `infer/lib/audio.py` | `Program.py`, `run_thai_finetune.py` | Active |
+| `infer/modules/train/train.py` | Python | ลูปฝึกสอน RVC หลัก + Pretrain Guard (ตรงมาตรฐานต้นฉบับ + TensorBoard) | v3.6 | `rvc_train_utils.py`, `infer/lib/train/*` | `Program.py`, `run_thai_finetune.py` | Active |
+| `infer/modules/train/rvc_train_utils.py` | Python | Checkpoint, Smart Pretrain & Auto-Rebuild Filelist (float32 mute) | v2.2 | `torch` | `train.py` | Active |
+| `infer/modules/train/preprocess.py` | Python | แบ่งช่วงและทำความสะอาดเสียง WAV (`float32` ตรงต้นฉบับ RVC 1:1) | v3.5 | `scipy`, `librosa`, `infer/lib/audio.py` | `Program.py`, `run_thai_finetune.py` | Active |
 | `infer/modules/train/extract_feature_print.py` | Python | สกัดเวกเตอร์ HuBERT/ContentVec | v3.0 | `fairseq` / `transformers`, `torch` | `Program.py`, `run_thai_finetune.py` | Active |
 | `infer/modules/train/extract/extract_f0_print.py` | Python | สกัด Pitch F0 (PM/Harvest/Dio/RMVPE) | v2.7 | `pyworld`, `parselmouth` | `Program.py`, `run_thai_finetune.py` | Active |
 | `infer/modules/train/extract/extract_f0_rmvpe.py` | Python | สกัด F0 ด้วย RMVPE (CUDA/CPU) | v2.7 | `infer/lib/rmvpe.py`, `torch` | `Program.py`, `run_thai_finetune.py` | Active |
 | `infer/modules/train/extract/extract_f0_rmvpe_dml.py` | Python | สกัด F0 ด้วย RMVPE (AMD DirectML) | v2.6 | `infer/lib/rmvpe.py`, `torch_directml` | `Program.py`, `run_thai_finetune.py` | Active |
-| `infer/lib/train/data_utils.py` | Python | Dataset Loader & Bucket Sampler | v1.4 | `mel_processing.py`, `utils.py` | `train.py` | Active |
-| `infer/lib/train/utils.py` | Python | HParams & Training Helpers | v1.6 | `torch`, `json` | `train.py`, `data_utils.py` | Active |
+| `infer/lib/train/data_utils.py` | Python | Dataset Loader, Bucket Sampler & Spec Cache Guard | v1.5 | `mel_processing.py`, `utils.py` | `train.py` | Active |
+| `infer/lib/train/utils.py` | Python | HParams, PCM16-Safe Audio Loader & Training Helpers | v1.7 | `torch`, `json` | `train.py`, `data_utils.py` | Active |
 | `infer/lib/train/losses.py` | Python | Generator/Discriminator/KL Losses | v1.4 | `torch` | `train.py` | Active |
 | `infer/lib/train/mel_processing.py` | Python | STFT & Mel-Spectrogram Pipeline | v1.4 | `torch`, `librosa` | `train.py`, `data_utils.py` | Active |
 | `infer/lib/train/process_ckpt.py` | Python | ส่งออกและบีบอัดไฟล์โมเดล `.pth` | v1.5 | `torch` | `train.py`, `Program.py` | Active |
@@ -118,4 +118,20 @@ Thai_RVC_WebUI/                         # [Active Sync] Google Drive > My Comput
 | `tools/infer_batch_rvc.py` | v1.2 | แปลงเสียงแบบชุดผ่าน Command Line | Audited & Synced |
 | `DiffSinger/autoclean.py` | — | ทำความสะอาดเสียงอัตโนมัติสำหรับ DiffSinger | Audited & Synced |
 | `Update_From_Drive.bat` | v1.6.0 | สคริปต์ดึงอัปเดตทุกไฟล์จาก Google Drive (0 dead IDs) | Audited & Synced |
+
+## อัปเดตแผนที่ไฟล์รอบซ่อมระบบฝึกสอน RVC (22-12-2026 เวลา 18:58 น. — v1.4)
+| พาธในโปรเจกต์ | เวอร์ชัน | บทบาทหลักในการแก้ไขรอบนี้ | สถานะ |
+|---|---:|---|---|
+| `infer/lib/train/utils.py` | v1.7 | ปรับสเกล WAV PCM (`int16`/`int32`/`uint8`) เป็น `[-1.0, 1.0]` ใน `load_wav_to_torch` | Verified |
+| `infer/lib/train/data_utils.py` | v1.5 | ตรวจจับและสร้างไฟล์แคช `.spec.pt` ใหม่อัตโนมัติเมื่อสเกลเกินมาตรฐาน | Verified |
+| `infer/modules/train/train.py` | v3.5 | คืนค่า `commons.clip_grad_value_`, ยกเลิก artificial warmup, แก้ `bucket_boundaries`, FP32 mel loss | Verified |
+| `infer/modules/train/preprocess.py` | v3.4 | คืนค่า RVC soft peak normalization (`max=0.9, alpha=0.75`) และผ่อนปรนตัวกรองเสียงร้อง | Verified |
+| `Program.py` | v5.5 | ป้องกันโปรเซสเทรนซ้อนทับ + ปุ่ม Stop Training + ซิงก์ `config.json` + แก้ log ซ้ำ 2 รอบ | Verified |
+
+## อัปเดตแผนที่ไฟล์รอบซิงก์ต้นฉบับ `All RVC Original Code.md` (22-12-2026 เวลา 19:48 น. — v1.5)
+| พาธในโปรเจกต์ | เวอร์ชัน | บทบาทหลักในการปรับให้ตรงต้นฉบับ RVC 1:1 | สถานะ |
+|---|---:|---|---|
+| `infer/modules/train/preprocess.py` | v3.5 | เขียน `float32` WAV แบบ Atomic, ใช้ `load_audio` + `butter(5, 48Hz)` + Slicer `-42dB/1500/400/15/500` | Verified |
+| `infer/modules/train/train.py` | v3.6 | ปิด `cudnn.benchmark=False` สำหรับ batch ความยาวแปรผัน + คืนค่า TensorBoard scalar logging | Verified |
+| `infer/modules/train/rvc_train_utils.py` | v2.2 | สร้างไฟล์ `logs/mute/0_gt_wavs/mute*.wav` เป็น `float32` สอดคล้องต้นฉบับ | Verified |
 

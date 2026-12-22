@@ -45,3 +45,41 @@
 - **จุดที่ผู้รับช่วงต่อต้องระวัง:** ห้ามแตะ `runtime/` และห้ามแปลงไฟล์ `.py`/`.bat`/`.md` เป็น Google Docs ตอนอัปโหลดขึ้น Drive
 - **บันทึกอ้างอิง:** `history/20-12-2026_06-15.น.md`
 
+## สถานะส่งต่องาน — 20-12-2026 เวลา 07:50 น.
+- **งานที่เสร็จในรอบนี้:** วิเคราะห์ Logs การติดตั้งและโหลดโปรแกรมทั้งหมด (`Install-File.log`, `start_the_program.log`, `Install_Missing_Tools.log`) และปัญหา `omegaconf 2.3.1` (`PyYAML==6.0`) พบสาเหตุต้นตอ 9 จุด และแก้ไขครบทั้ง 7 ไฟล์ (`Install-File.bat` v2.5, `Start-The-Program.bat` v3.1, `requirements.txt` v2.5, `DiffSinger/requirements.txt` v2.1, `requirements_core.txt` v1.2, `requirements-amd.txt` v1.9, `Update_From_Drive.bat` v1.7.0)
+- **สถานะระบบ:** พร้อมใช้งานบนเครื่องจริง (0 broken packages, 0 `setuptools`/`PyYAML`/`h11` conflicts; รอทดสอบรัน `Install-File.bat` v2.5 บน Windows)
+- **งานค้างหรือเรื่องที่ต้องตัดสินใจ:**
+  - แตกไฟล์ `.zip` ล่าสุดทับโฟลเดอร์โปรเจกต์บนเครื่อง หรือรัน `Update_From_Drive.bat` v1.7.0 แล้วรัน `Install-File.bat` v2.5 หนึ่งรอบเพื่อซ่อมแซม `site-packages` และล็อกแพ็กเกจทั้งหมดให้เรียบร้อยก่อนเปิด `Start-The-Program.bat` v3.1
+  - หากมีไฟล์ Log ใหม่กว่าบนเครื่องที่ยังไม่ได้ซิงค์ขึ้น `My Computer (2) > Thai_RVC_WebUI/logs` สามารถซิงค์หรือแนบมาตรวจสอบเพิ่มเติมได้ทันที
+- **จุดที่ผู้รับช่วงต่อต้องระวัง:** ห้ามแตะ `runtime/` และห้ามลดรุ่น `setuptools` กลับไปต่ำกว่า `77.0.3` หรืออัปเกรดเกิน `80.x` (`<81` เพื่อให้ `pkg_resources` ยังทำงานคู่กับ `torch 2.14.1`)
+- **บันทึกอ้างอิง:** `history/20-12-2026_07-50.น.md`
+
+## สถานะส่งต่องาน — 20-12-2026 เวลา 08:05 น.
+- **งานที่เสร็จในรอบนี้:** แก้ไขอาการเทรนไม่มีความคืบหน้าและไม่มีการแจ้งเตือนครบทั้ง 5 ต้นเหตุใน `Program.py` (v5.4) และ `infer/modules/train/train.py` (v3.4) พร้อมอัปเดต `Update_From_Drive.bat` (v1.7.1) และแพ็กเกจรวม 43 ไฟล์
+- **สถานะระบบ:** พร้อมใช้งาน (ผ่าน `ast.parse`, `py_compile` และ unit test จับ Log/Stderr ครบถ้วน; รอทดสอบเทรนจริงบน Windows)
+- **งานค้างหรือเรื่องที่ต้องตัดสินใจ:** แตกแพ็กเกจ 43 ไฟล์ทับหรือรัน `Update_From_Drive.bat` v1.7.1 แล้วลองกดเทรนอีกครั้ง หากยังมีข้อความ Error ขึ้นในช่อง Log (ซึ่งตอนนี้จะแสดงทันทีแม้เกิด Crash ตอนเริ่ม) สามารถส่งข้อความนั้นมาตรวจสอบต่อได้ทันที
+- **จุดที่ผู้รับช่วงต่อต้องระวัง:** ห้ามแตะ `runtime/` และห้ามเปิด `num_workers > 0` บน Windows Embedded Python เพื่อป้องกัน DataLoader spawn deadlock
+- **บันทึกอ้างอิง:** `history/20-12-2026_08-05.น.md`
+
+## สถานะส่งต่องาน — 21-12-2026 เวลา 11:44 น.
+- **งานที่เสร็จในรอบนี้:** ตรวจสอบและแก้ไขโมดูลเสียง/พิตช์ `infer/lib/` ครบทั้ง 4 ไฟล์ (`audio.py` v1.9 แก้คำเตือน `libav.f32le` PTS, `rmvpe.py` v1.5 Vectorize + short-audio guard, `slicer2.py` v1.5 แก้ `int16` overflow + empty guards, `studio_audio_clean.py` v1.4 bandpass/scale guards) และอัปเดต `Update_From_Drive.bat` v1.7.2
+- **สถานะระบบ:** พร้อมใช้งานเต็มรูปแบบ (ผ่าน `ast.parse`, `py_compile` และ Unit Test ครบทุกโมดูล)
+- **งานค้างหรือเรื่องที่ต้องตัดสินใจ:** แตกแพ็กเกจ 46 ไฟล์ทับหรือรัน `Update_From_Drive.bat` v1.7.2 บนเครื่อง Windows
+- **จุดที่ผู้รับช่วงต่อต้องระวัง:** ห้ามแตะ `runtime/` และคงการไล่ค่า `next_pts` ใน `audio.py` เพื่อไม่ให้คำเตือน `libav.f32le` กลับมา
+- **บันทึกอ้างอิง:** `history/21-12-2026_11-44.น.md`
+
+## สถานะส่งต่องาน — 22-12-2026 เวลา 18:58 น.
+- **งานที่เสร็จในรอบนี้:** แก้ไขต้นเหตุวิกฤตที่ทำให้การฝึกสอน RVC ทำงานผิดพลาดและเสียงไม่เหมือนต้นฉบับครบทั้ง 5 ไฟล์ (`infer/lib/train/utils.py` v1.7 แก้สเกล `int16` 32,768 เท่าใน `load_wav_to_torch`, `infer/lib/train/data_utils.py` v1.5 ตรวจจับและสร้างแคช `.spec.pt` ที่เพี้ยนใหม่อัตโนมัติ, `infer/modules/train/train.py` v3.5 คืนค่า `commons.clip_grad_value_` / ยกเลิก artificial warmup / แก้ `bucket_boundaries` / FP32 mel loss, `infer/modules/train/preprocess.py` v3.4 คืนค่า soft peak normalization แบบ RVC ต้นฉบับ, `Program.py` v5.5 ป้องกันโปรเซสเทรนซ้อนทับ + ปุ่ม Stop Training + ซิงก์ `config.json` + แก้ log ซ้ำ 2 รอบ) พร้อม Snapshot ที่ `_snapshots/22-12-2026_18-53/`
+- **สถานะระบบ:** พร้อมใช้งานเต็มรูปแบบ (ผ่าน `ast.parse`, `py_compile`, Unit Test `int16`/`float32`/stereo และทดสอบกับไฟล์จริง `logs/AndromedaAI_v3_Clean/0_gt_wavs/0_0.wav` ครบถ้วน)
+- **งานค้างหรือเรื่องที่ต้องตัดสินใจ:**
+  - ทดลองกดฝึกสอนโมเดลใหม่และสังเกตค่า `mel=` ใน `train.log` (ควรลดจาก ~358 ลงมาอยู่ระดับปกติ ~18–35)
+  - ตัดสินใจว่าจะเก็บหรือลบไฟล์อ้างอิง `infer/modules/train/train2.py`
+- **จุดที่ผู้รับช่วงต่อต้องระวัง:** ห้ามแตะ `runtime/` และคงการปรับสเกล PCM จำนวนเต็มใน `load_wav_to_torch()` รวมถึงตัวตรวจ `_is_valid_cached_spec()` ไว้เสมอ
+- **บันทึกอ้างอิง:** `history/22-12-2026_18-58.น.md`
+
+## สถานะส่งต่องาน — 22-12-2026 เวลา 19:48 น.
+- **งานที่เสร็จในรอบนี้:** นำตรรกะต้นฉบับจาก `All RVC Original Code.md` มาปรับใช้แบบ 1:1 กับไฟล์หลักระบบฝึกสอนทั้ง 3 ไฟล์ (`infer/modules/train/preprocess.py` v3.5 เขียน `float32` WAV + `load_audio` ตรง + `butter(5, 48Hz)` + Slicer `-42dB/1500/400/15/500`, `infer/modules/train/train.py` v3.6 ปิด `cudnn.benchmark=False` + คืนค่า TensorBoard scalar logging, `infer/modules/train/rvc_train_utils.py` v2.2 สร้าง `logs/mute` เป็น `float32`) พร้อม Snapshot ที่ `_snapshots/22-12-2026_19-47/`
+- **สถานะระบบ:** พร้อมใช้งานเต็มรูปแบบ (ผ่าน `ast.parse`, `py_compile`, และ `PREPROCESS_RVC_PARITY_OK: dtype=float32, peak=0.7375`)
+- **งานค้างหรือเรื่องที่ต้องตัดสินใจ:** ทดลองรัน Preprocess -> Extract -> Train บนชุดข้อมูลจริงเพื่อยืนยันคุณภาพเสียง
+- **จุดที่ผู้รับช่วงต่อต้องระวัง:** ห้ามแตะ `runtime/` และคง `load_wav_to_torch()` v1.7 เพื่อรองรับทั้งชุดข้อมูล `float32` ใหม่และ `int16` เดิม
+- **บันทึกอ้างอิง:** `history/22-12-2026_19-48.น.md`

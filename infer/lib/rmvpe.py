@@ -1,17 +1,17 @@
 # -*- coding: utf-8 -*-
 # ==============================================================================
-# File: rmvpe.py
-# Path: infer\lib\rmvpe.py
-# Date: 03/12/2569 BE (03 December 2026 CE)
-# Description: RVC WebUI Core Module / โมดูลหลัก RVC WebUI
-# Version: 1.4
-# Changes:
-#   - v1.3: Base RMVPE PyTorch/ONNX/JIT implementation.
-#   - v1.4: Fix header filename, fix rstrip(".pth") path bug -> os.path.splitext,
-#           guard division-by-zero in STFT.inverse and to_local_average_cents,
-#           add safe rmvpe_root fallback for DirectML, and fix E2E non-GRU branch.
-# Made And Checked By DELTA SYNTH & Gemini AI
-# Original by RVC-Project
+# 1. Date     : 21/12/2569 BE (21 December 2026 CE)
+# 2. File     : rmvpe.py
+# 3. Version  : 1.5
+# 4. Credits  : Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
+#               Original by RVC-Project
+# 5. Location : infer\lib\rmvpe.py
+# 6. Changes  :
+#    - [v1.4] Fix rstrip(".pth") bug, guard division-by-zero in STFT.inverse &
+#             to_local_average_cents, add safe rmvpe_root fallback for DirectML.
+#    - [v1.5] Vectorize to_local_average_cents (zero Python loop, identical math),
+#             guard empty/ultra-short audio before STFT reflect pad, key DirectML
+#             STFT cache by (n_fft, hop, win, device), and validate model paths.
 # ==============================================================================
 
 from io import BytesIO
@@ -389,6 +389,7 @@ class MelSpectrogram(torch.nn.Module):
         super().__init__()
         n_fft = win_length if n_fft is None else n_fft
         self.hann_window = {}
+        self.stft_cache = {}
         mel_basis = mel(
             sr=sampling_rate,
             n_fft=n_fft,
@@ -417,15 +418,18 @@ class MelSpectrogram(torch.nn.Module):
             self.hann_window[keyshift_key] = torch.hann_window(win_length_new).to(
                 audio.device
             )
+        if audio.shape[-1] < n_fft_new:
+            audio = F.pad(audio, (0, n_fft_new - audio.shape[-1]), mode="constant")
         if "privateuseone" in str(audio.device):
-            if not hasattr(self, "stft"):
-                self.stft = STFT(
+            stft_key = (n_fft_new, hop_length_new, win_length_new, str(audio.device))
+            if stft_key not in self.stft_cache:
+                self.stft_cache[stft_key] = STFT(
                     filter_length=n_fft_new,
                     hop_length=hop_length_new,
                     win_length=win_length_new,
                     window="hann",
                 ).to(audio.device)
-            magnitude = self.stft.transform(audio)
+            magnitude = self.stft_cache[stft_key].transform(audio)
         else:
             fft = torch.stft(
                 audio,
@@ -468,6 +472,8 @@ class RMVPE:
                 "rmvpe_root", os.path.dirname(model_path) or os.path.join("assets", "rmvpe")
             )
             onnx_path = os.path.join(rmvpe_root, "rmvpe.onnx")
+            if not os.path.isfile(onnx_path):
+                raise FileNotFoundError(f"RMVPE DirectML model not found: {onnx_path}")
             self.model = ort.InferenceSession(
                 onnx_path,
                 providers=["DmlExecutionProvider"],
@@ -500,6 +506,8 @@ class RMVPE:
                 return torch.jit.load(BytesIO(ckpt["model"]), map_location=device)
 
             def get_default_model():
+                if not os.path.isfile(model_path):
+                    raise FileNotFoundError(f"RMVPE model not found: {model_path}")
                 model = E2E(4, 1, (2, 2))
                 ckpt = torch.load(model_path, map_location="cpu", weights_only=False)
                 model.load_state_dict(ckpt)
@@ -547,6 +555,8 @@ class RMVPE:
         return f0
 
     def infer_from_audio(self, audio, thred=0.03):
+        if audio is None or len(audio) == 0:
+            return np.zeros(0, dtype=np.float64)
         mel_spec = self.mel_extractor(
             torch.from_numpy(np.ascontiguousarray(audio)).float().to(self.device).unsqueeze(0),
             center=True,
@@ -561,18 +571,16 @@ class RMVPE:
         return self.decode(hidden, thred=thred)
 
     def to_local_average_cents(self, salience, thred=0.05):
+        if salience.shape[0] == 0:
+            return np.zeros(0, dtype=np.float64)
         center = np.argmax(salience, axis=1)
         salience = np.pad(salience, ((0, 0), (4, 4)))
         center += 4
-        todo_salience = []
-        todo_cents_mapping = []
-        starts = center - 4
-        ends = center + 5
-        for idx in range(salience.shape[0]):
-            todo_salience.append(salience[idx, starts[idx] : ends[idx]])
-            todo_cents_mapping.append(self.cents_mapping[starts[idx] : ends[idx]])
-        todo_salience = np.array(todo_salience)
-        todo_cents_mapping = np.array(todo_cents_mapping)
+        offsets = np.arange(-4, 5, dtype=np.int64)
+        idx_grid = center[:, None] + offsets[None, :]
+        rows = np.arange(salience.shape[0], dtype=np.int64)[:, None]
+        todo_salience = salience[rows, idx_grid]
+        todo_cents_mapping = self.cents_mapping[idx_grid]
         product_sum = np.sum(todo_salience * todo_cents_mapping, axis=1)
         weight_sum = np.sum(todo_salience, axis=1)
         devided = np.divide(

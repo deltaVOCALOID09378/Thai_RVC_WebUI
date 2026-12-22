@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # ==============================================================================
-# 1. Date     : 20/12/2569 BE (20 December 2026 CE)
+# 1. Date     : 21/12/2569 BE (21 December 2026 CE)
 # 2. File     : audio.py
-# 3. Version  : 1.8
+# 3. Version  : 1.9
 # 4. Credits  : Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
 #               Original by RVC-Project
 # 5. Location : infer\lib\audio.py
@@ -11,6 +11,8 @@
 #    - [v1.7] เพิ่ม av.AudioResampler และ encoder flush ใน audio2(), writable .copy() ใน load_audio()
 #    - [v1.8] เพิ่ม av.AudioResampler + frame.pts=None + flush ใน wav2() แก้บั๊กส่งออก mp3/m4a/ogg บน PyAV 11+,
 #             จำกัดช่วง [-1, 1] ใน load_audio() tuple และเปลี่ยน silent pass เป็น logger.debug
+#    - [v1.9] แก้คำเตือน libav.f32le (Encoder did not produce proper pts) ด้วยการไล่ค่า PTS ตามจำนวน sample
+#             ใน wav2()/audio2() และตั้ง av.logging.set_level(ERROR) พร้อมตรวจ empty audio stream และ empty tuple
 # ==============================================================================
 
 from io import BytesIO
@@ -20,6 +22,9 @@ import re
 import subprocess
 
 import av
+
+if hasattr(av, "logging"):
+    av.logging.set_level(av.logging.ERROR)
 import librosa
 import numpy as np
 
@@ -47,6 +52,8 @@ def wav2(i, o, format):
         if format == "mp4":
             format = "aac"
 
+        if not inp.streams.audio:
+            raise ValueError("No audio stream found in input media")
         in_stream = inp.streams.audio[0]
         ostream = out.add_stream(format, rate=in_stream.rate or 44100)
         target_fmt = getattr(getattr(ostream, "format", None), "name", None)
@@ -57,6 +64,7 @@ def wav2(i, o, format):
             else None
         )
 
+        next_pts = 0
         for frame in inp.decode(audio=0):
             if resampler is not None:
                 out_frames = resampler.resample(frame)
@@ -65,7 +73,8 @@ def wav2(i, o, format):
             else:
                 out_frames = [frame]
             for rframe in out_frames:
-                rframe.pts = None
+                rframe.pts = next_pts
+                next_pts += getattr(rframe, "samples", 0) or 0
                 for p in ostream.encode(rframe):
                     out.mux(p)
 
@@ -75,7 +84,8 @@ def wav2(i, o, format):
                 if not isinstance(flushed, list):
                     flushed = [flushed]
                 for rframe in flushed:
-                    rframe.pts = None
+                    rframe.pts = next_pts
+                    next_pts += getattr(rframe, "samples", 0) or 0
                     for p in ostream.encode(rframe):
                         out.mux(p)
 
@@ -107,6 +117,8 @@ def audio2(i, o, format, sr):
     out = None
     try:
         inp = av.open(i, "r")
+        if not inp.streams.audio:
+            raise ValueError("No audio stream found in input media")
         out = av.open(o, "w", format=format)
         codec_name = format
         if codec_name == "ogg":
@@ -117,12 +129,14 @@ def audio2(i, o, format, sr):
         ostream = out.add_stream(codec_name, rate=int(sr), layout="mono")
         resampler = av.AudioResampler(format="flt", layout="mono", rate=int(sr))
 
+        next_pts = 0
         for frame in inp.decode(audio=0):
             resampled_frames = resampler.resample(frame)
             if not isinstance(resampled_frames, list):
                 resampled_frames = [resampled_frames] if resampled_frames is not None else []
             for rframe in resampled_frames:
-                rframe.pts = None
+                rframe.pts = next_pts
+                next_pts += getattr(rframe, "samples", 0) or 0
                 for p in ostream.encode(rframe):
                     out.mux(p)
 
@@ -132,7 +146,8 @@ def audio2(i, o, format, sr):
             if not isinstance(flushed_frames, list):
                 flushed_frames = [flushed_frames]
             for rframe in flushed_frames:
-                rframe.pts = None
+                rframe.pts = next_pts
+                next_pts += getattr(rframe, "samples", 0) or 0
                 for p in ostream.encode(rframe):
                     out.mux(p)
 
@@ -207,7 +222,7 @@ def load_audio(file, sr):
                 audio = raw_audio.astype(np.float32)
             if audio.ndim == 2:
                 audio = np.mean(audio, axis=-1)
-            if int(orig_sr) != int(sr):
+            if audio.size > 0 and int(orig_sr) != int(sr):
                 audio = librosa.resample(audio, orig_sr=int(orig_sr), target_sr=int(sr))
             return np.ascontiguousarray(audio, dtype=np.float32)
 
