@@ -3,11 +3,11 @@
 # File: extract_feature_print.py
 # Path: infer\modules\train\extract_feature_print.py
 # Description: RVC WebUI Core Module / โมดูลหลัก RVC WebUI
-# Version: 3.0
+# Version: 3.1
 # Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
 # [ Original by "RVC-Project" ]
 # ==============================================================================
-# Date: 18/12/2569 BE (18 December 2026 CE)
+# Date: 27/12/2569 BE (27 December 2026 CE)
 # Changes:
 #   - v2.5: HuBERT v1/v2 feature extraction with CUDA/MPS/DirectML/CPU support.
 #   - v2.7: Add atomic .npy writing, clean_stem alignment, browser-disconnect survival,
@@ -19,6 +19,8 @@
 #   - v3.0: Move CLI parsing and log handle into main() for import safety, guard empty
 #           target_dir in _atomic_save_npy, keep DirectML in FP32 to prevent HuBERT NaNs
 #           with periodic gc.collect(), and allowlist argparse.Namespace for PyTorch 2.6+.
+#   - v3.1: Guard broken DirectML DLL import with safe CPU FP32 fallback, re-extract
+#           whenever source 16k WAV is newer than cached .npy, and add Windows retry.
 
 import argparse
 import gc
@@ -27,6 +29,7 @@ import os
 import signal
 import sys
 import tempfile
+import time
 import traceback
 import warnings
 from typing import Optional
@@ -95,7 +98,18 @@ def _atomic_save_npy(target_path: str, array: np.ndarray) -> None:
     os.close(fd)
     try:
         np.save(tmp_path, array, allow_pickle=False)
-        os.replace(tmp_path, target_path)
+        last_err = None
+        for attempt in range(6):
+            try:
+                os.replace(tmp_path, target_path)
+                last_err = None
+                break
+            except PermissionError as exc:
+                last_err = exc
+                if attempt < 5:
+                    time.sleep(0.1 * (attempt + 1))
+        if last_err is not None:
+            raise last_err
     except Exception:
         if os.path.exists(tmp_path):
             try:
@@ -190,15 +204,24 @@ def run_extraction(
         elif hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
             device = "mps"
     else:
-        import torch_directml
+        try:
+            import torch_directml
 
-        device = torch_directml.device(torch_directml.default_device())
+            if hasattr(torch_directml, "is_available") and not torch_directml.is_available():
+                raise RuntimeError("DirectML device is not available")
+            device = torch_directml.device(torch_directml.default_device())
 
-        def forward_dml(ctx, x, scale):
-            ctx.scale = scale
-            return x.clone().detach()
+            def forward_dml(ctx, x, scale):
+                ctx.scale = scale
+                return x.clone().detach()
 
-        fairseq.modules.grad_multiply.GradMultiply.forward = forward_dml
+            fairseq.modules.grad_multiply.GradMultiply.forward = forward_dml
+        except Exception as dml_exc:
+            print(
+                f"⚠️ [FEATURE] DirectML unavailable ({dml_exc}); falling back to CPU FP32 safely.",
+                flush=True,
+            )
+            device = "cpu"
 
     use_half = device == "cuda"
     if is_half_arg is not None and str(is_half_arg).strip().lower() == "false":
@@ -270,7 +293,11 @@ def run_extraction(
                 stem = clean_stem(file)
                 out_path = os.path.join(outPath, f"{stem}.npy")
 
-                if os.path.exists(out_path) and os.path.getsize(out_path) > 128:
+                if (
+                    os.path.exists(out_path)
+                    and os.path.getsize(out_path) > 128
+                    and os.path.getmtime(out_path) >= os.path.getmtime(wav_path)
+                ):
                     skipped_count += 1
                     continue
 

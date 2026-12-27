@@ -3,22 +3,33 @@
 # File: process_ckpt.py
 # Path: infer\lib\train\process_ckpt.py
 # Description: RVC WebUI Core Module / โมดูลหลัก RVC WebUI
-# Version: 1.5
+# Version: 1.6
 # Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
 # [ Original by "RVC-Project" ]
 # ==============================================================================
-# Date: 18/12/2569 BE (18 December 2026 CE)
+# Date: 27/12/2569 BE (27 December 2026 CE)
 # Changes:
 #   - v1.5: Remove all bare excepts and unused i18n/sys imports, add atomic .pth
 #           saving, fix merge() crash when merging G_*.pth checkpoints (extract()
 #           nested weight dict & missing config), and harden path/f0 normalization.
+#   - v1.6: Add get_weight_path(), Windows PermissionError retry in _atomic_torch_save,
+#           and verify saved .pth exists & is non-empty.
 
 import os
 import tempfile
+import time
 import traceback
 from collections import OrderedDict
 
 import torch
+
+
+def get_weight_path(name: str) -> str:
+    """คืนเส้นทางไฟล์โมเดล .pth มาตรฐานใน assets/weights"""
+    clean = str(name or "").strip()
+    if not clean.lower().endswith(".pth"):
+        clean = f"{clean}.pth"
+    return os.path.join("assets", "weights", clean)
 
 
 def _atomic_torch_save(obj, target_path: str) -> None:
@@ -29,7 +40,18 @@ def _atomic_torch_save(obj, target_path: str) -> None:
     os.close(fd)
     try:
         torch.save(obj, tmp_path)
-        os.replace(tmp_path, target_path)
+        last_err = None
+        for attempt in range(6):
+            try:
+                os.replace(tmp_path, target_path)
+                last_err = None
+                break
+            except PermissionError as exc:
+                last_err = exc
+                if attempt < 5:
+                    time.sleep(0.12 * (attempt + 1))
+        if last_err is not None:
+            raise last_err
     except Exception:
         if os.path.exists(tmp_path):
             try:
@@ -184,7 +206,10 @@ def savee(ckpt, sr, if_f0, name, epoch, version, hps):
         opt["sr"] = sr
         opt["f0"] = if_f0
         opt["version"] = version
-        _atomic_torch_save(opt, os.path.join("assets", "weights", f"{name}.pth"))
+        out_path = get_weight_path(name)
+        _atomic_torch_save(opt, out_path)
+        if not os.path.isfile(out_path) or os.path.getsize(out_path) <= 0:
+            raise IOError(f"Saved model weight is missing or empty: {out_path}")
         return "Success."
     except Exception:
         return traceback.format_exc()

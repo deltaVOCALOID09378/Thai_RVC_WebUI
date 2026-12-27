@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # ==============================================================================
-# 1. Date     : 21/12/2569 BE (21 December 2026 CE)
+# 1. Date     : 27/12/2569 BE (27 December 2026 CE)
 # 2. File     : audio.py
-# 3. Version  : 1.9
+# 3. Version  : 2.0
 # 4. Credits  : Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
 #               Original by RVC-Project
 # 5. Location : infer\lib\audio.py
@@ -13,6 +13,7 @@
 #             จำกัดช่วง [-1, 1] ใน load_audio() tuple และเปลี่ยน silent pass เป็น logger.debug
 #    - [v1.9] แก้คำเตือน libav.f32le (Encoder did not produce proper pts) ด้วยการไล่ค่า PTS ตามจำนวน sample
 #             ใน wav2()/audio2() และตั้ง av.logging.set_level(ERROR) พร้อมตรวจ empty audio stream และ empty tuple
+#    - [v2.0] Lazy-load PyAV (_get_av()) ป้องกันการบล็อกสตาร์ทอัพ/Hot-Reload ของ Program.py & staff.py
 # ==============================================================================
 
 from io import BytesIO
@@ -21,12 +22,22 @@ import os
 import re
 import subprocess
 
-import av
-
-if hasattr(av, "logging"):
-    av.logging.set_level(av.logging.ERROR)
 import librosa
 import numpy as np
+
+_AV_MODULE = None
+
+
+def _get_av():
+    """โหลดโมดูล PyAV แบบ Lazy เมื่อต้องใช้ถอดรหัส/แปลงไฟล์จริง เพื่อเร่งความเร็วเปิด WebUI"""
+    global _AV_MODULE
+    if _AV_MODULE is None:
+        import av as _av
+
+        if hasattr(_av, "logging"):
+            _av.logging.set_level(_av.logging.ERROR)
+        _AV_MODULE = _av
+    return _AV_MODULE
 
 logger = logging.getLogger(__name__)
 try:
@@ -43,6 +54,7 @@ def wav2(i, o, format):
     inp = None
     out = None
     try:
+        av = _get_av()
         inp = av.open(i, "r")
         if format == "m4a":
             format = "mp4"
@@ -116,6 +128,7 @@ def audio2(i, o, format, sr):
     inp = None
     out = None
     try:
+        av = _get_av()
         inp = av.open(i, "r")
         if not inp.streams.audio:
             raise ValueError("No audio stream found in input media")

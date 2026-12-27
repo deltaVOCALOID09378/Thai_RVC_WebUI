@@ -3,20 +3,25 @@
 # File: data_utils.py
 # Path: infer\lib\train\data_utils.py
 # Description: RVC WebUI Core Module / โมดูลหลัก RVC WebUI
-# Version: 1.4
+# Version: 1.5
 # Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
 # [ Original by "RVC-Project" ]
 # ==============================================================================
-# Date: 18/12/2569 BE (18 December 2026 CE)
+# Date: 27/12/2569 BE (27 December 2026 CE)
 # Changes:
 #   - v1.4: Remove bare except clauses, add PyTorch 2.6+ safe torch.load(weights_only=False)
 #           and atomic .spec.pt saving, guard missing audio files in _filter(),
 #           align pitch/pitchf lengths with phone/spec, and avoid mutating caller
 #           boundaries list in DistributedBucketSampler.
+#   - v1.5: Validate cached .spec.pt scale/finiteness (<2000.0) and WAV mtime freshness,
+#           estimate WAV spec frame length accurately for both float32 & int16 WAVs,
+#           and add Windows PermissionError retry in _atomic_save_tensor.
 
 import logging
 import os
+import struct
 import tempfile
+import time
 import traceback
 
 import numpy as np
@@ -29,6 +34,33 @@ from infer.lib.train.utils import load_filepaths_and_text, load_wav_to_torch
 logger = logging.getLogger(__name__)
 
 
+def _is_valid_cached_spec(spec) -> bool:
+    """ตรวจสอบว่าไฟล์แคช .spec.pt มีสเกลถูกต้อง (ไม่ติดสเกล int16 เกิน 2000 และไม่มี NaN/Inf)"""
+    if not isinstance(spec, torch.Tensor) or spec.ndim != 2 or spec.numel() == 0:
+        return False
+    if not bool(torch.isfinite(spec).all()):
+        return False
+    return float(spec.max().item()) < 2000.0
+
+
+def _estimate_wav_spec_len(audiopath: str, hop_length: int) -> int:
+    """คำนวณจำนวนเฟรม spectrogram โดยประมาณอย่างแม่นยำทั้งไฟล์ float32 (4B) และ int16 (2B)"""
+    fsize = os.path.getsize(audiopath)
+    bytes_per_frame = 3
+    try:
+        with open(audiopath, "rb") as fh:
+            hdr = fh.read(36)
+        if len(hdr) >= 36 and hdr[:4] == b"RIFF" and hdr[8:12] == b"WAVE":
+            num_channels = struct.unpack_from("<H", hdr, 22)[0]
+            bits_per_sample = struct.unpack_from("<H", hdr, 34)[0]
+            if num_channels >= 1 and bits_per_sample in (8, 16, 24, 32, 64):
+                bytes_per_frame = max(1, num_channels * (bits_per_sample // 8))
+    except OSError:
+        pass
+    data_bytes = max(0, fsize - 44)
+    return max(1, data_bytes // (bytes_per_frame * max(1, int(hop_length))))
+
+
 def _atomic_save_tensor(tensor: torch.Tensor, target_path: str) -> None:
     """บันทึกไฟล์ .spec.pt แบบ Atomic ป้องกันไฟล์เสียหากหยุดการทำงานกลางคัน"""
     target_dir = os.path.dirname(os.path.abspath(target_path))
@@ -37,7 +69,18 @@ def _atomic_save_tensor(tensor: torch.Tensor, target_path: str) -> None:
     os.close(fd)
     try:
         torch.save(tensor, tmp_path, _use_new_zipfile_serialization=False)
-        os.replace(tmp_path, target_path)
+        last_err = None
+        for attempt in range(6):
+            try:
+                os.replace(tmp_path, target_path)
+                last_err = None
+                break
+            except PermissionError as exc:
+                last_err = exc
+                if attempt < 5:
+                    time.sleep(0.1 * (attempt + 1))
+        if last_err is not None:
+            raise last_err
     except Exception:
         if os.path.exists(tmp_path):
             try:
@@ -82,7 +125,7 @@ class TextAudioLoaderMultiNSFsid(torch.utils.data.Dataset):
                 continue
             if self.min_text_len <= len(text) <= self.max_text_len:
                 audiopaths_and_text_new.append([audiopath, text, pitch, pitchf, dv])
-                lengths.append(os.path.getsize(audiopath) // (3 * self.hop_length))
+                lengths.append(_estimate_wav_spec_len(audiopath, self.hop_length))
         self.audiopaths_and_text = audiopaths_and_text_new
         self.lengths = lengths
 
@@ -140,9 +183,14 @@ class TextAudioLoaderMultiNSFsid(torch.utils.data.Dataset):
         audio_norm = audio.unsqueeze(0)
         spec_filename = filename.replace(".wav", ".spec.pt")
         spec = None
-        if os.path.exists(spec_filename):
+        if os.path.exists(spec_filename) and os.path.getmtime(spec_filename) >= os.path.getmtime(filename):
             try:
-                spec = torch.load(spec_filename, map_location="cpu", weights_only=False)
+                loaded_spec = torch.load(spec_filename, map_location="cpu", weights_only=False)
+                if _is_valid_cached_spec(loaded_spec):
+                    spec = loaded_spec
+                else:
+                    logger.warning("Regenerating stale/unnormalized spec cache: %s", spec_filename)
+                    spec = None
             except Exception:
                 logger.warning("%s %s", spec_filename, traceback.format_exc())
                 spec = None
@@ -271,7 +319,7 @@ class TextAudioLoader(torch.utils.data.Dataset):
                 continue
             if self.min_text_len <= len(text) <= self.max_text_len:
                 audiopaths_and_text_new.append([audiopath, text, dv])
-                lengths.append(os.path.getsize(audiopath) // (3 * self.hop_length))
+                lengths.append(_estimate_wav_spec_len(audiopath, self.hop_length))
         self.audiopaths_and_text = audiopaths_and_text_new
         self.lengths = lengths
 
@@ -316,9 +364,14 @@ class TextAudioLoader(torch.utils.data.Dataset):
         audio_norm = audio.unsqueeze(0)
         spec_filename = filename.replace(".wav", ".spec.pt")
         spec = None
-        if os.path.exists(spec_filename):
+        if os.path.exists(spec_filename) and os.path.getmtime(spec_filename) >= os.path.getmtime(filename):
             try:
-                spec = torch.load(spec_filename, map_location="cpu", weights_only=False)
+                loaded_spec = torch.load(spec_filename, map_location="cpu", weights_only=False)
+                if _is_valid_cached_spec(loaded_spec):
+                    spec = loaded_spec
+                else:
+                    logger.warning("Regenerating stale/unnormalized spec cache: %s", spec_filename)
+                    spec = None
             except Exception:
                 logger.warning("%s %s", spec_filename, traceback.format_exc())
                 spec = None

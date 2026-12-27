@@ -121,7 +121,12 @@ Thai_RVC_WebUI/                         # [Active Sync] Google Drive > My Comput
 
 
 ## อัปเดตสถาปัตยกรรมแยกศูนย์ควบคุมหลังบ้าน (27-12-2026)
-- `staff.py` (v1.0) — ศูนย์เปิดเซิร์ฟเวอร์หลังบ้าน (`StaffHub`), หน้าควบคุม `/staff`, API `/api/staff/*`, ตัวประสานงานเครื่องมือทั้งหมด, ระบบควบคุม DiffSinger AI (`:20320`) คู่ขนาน และระบบ **Live Hot-Reload** สำหรับ `Program.py`
-- `Program.py` (v6.0) — หน้าเว็บ UI & รับ-ส่งข้อมูล (`build_ui(hub=None)`) เชื่อมต่อ `staff.get_hub()` แก้ไขและรีโหลดกลางคันได้โดยไม่รีสตาร์ทเซิร์ฟเวอร์
+- `staff.py` (v1.1) — ศูนย์เปิดเซิร์ฟเวอร์หลังบ้าน (`StaffHub` + `initialized=True`), `SubprocessCoordinator.terminate_all()`, หน้าควบคุม `/staff`, API `/api/staff/*`, DiffSinger AI (`:20320`), และ `index_root=assets/indices` (`AGENTS.md §21`)
+- `Program.py` (v6.1) — หน้าเว็บ UI & 3-Slot Ordered Batch Render Queue (`#1 -> #2 -> #3` พร้อมเส้นคั่นและเลือกโมเดลล่วงหน้า), ส่งออก `oto.ini` ทันที, มาตรฐาน FAISS `assets/indices/<model_name>.index`, และ Graceful Save-and-Stop
+- `infer/lib/audio.py` (v2.0) — Lazy-load PyAV (`_get_av()`) ป้องกันบล็อกสตาร์ทอัพ/Hot-Reload
+- `infer/modules/vc/modules.py` (v2.2) & `infer/modules/vc/utils.py` (v2.0) — `ensure_model_loaded()`, `export_oto_companions()` (`oto.ini` export), และค้นหาดัชนีเฉพาะ `assets/indices/`
+- `infer/modules/train/preprocess.py` (v3.4), `train.py` (v3.5), `extract_f0_*.py` (v2.7/v2.8), `extract_feature_print.py` (v3.1), `infer/lib/train/utils.py` (v1.7), `data_utils.py` (v1.5), `process_ckpt.py` (v1.6) — ชุดเทรน RVC มาตรฐาน float32, ป้องกันแคชเก่า (`mtime`), ป้องกัน `int16` ระเบิด, และบันทึกโมเดลเมื่อหยุดกลางคัน
+- `tools/verify_project_health.py` (v1.1) — ตัวตรวจสอบสุขภาพโค้ดเบสทั้งระบบ (ข้ามโฟลเดอร์ไบนารี/checkpoint ขนาดใหญ่)
+- `DiffSinger/` (Submodule -> `https://github.com/deltaVOCALOID09378/Thai-Fix-DiffSinger.git` @ `af8dff3`) — หลอมโค้ดโลคอลและ Remote เป็นหนึ่งเดียวพร้อม `.gitignore` ฉบับสมบูรณ์
 - `Start-The-Program.bat` (v3.2) — สคริปต์เปิดตัวหลักเรียก `staff.py` บนพอร์ต `9378` (พร้อม fallback `Program.py`)
-- `Update_From_Drive.bat` (v1.8.0) — อัปเดตรายการซิงก์ครบชุดรวม `staff.py`, `Program.py` v6.0, `Start-The-Program.bat` v3.2
+- `Update_From_Drive.bat` (v1.8.0) — อัปเดตรายการซิงก์ครบชุดรวม `staff.py`, `Program.py`, `Start-The-Program.bat`

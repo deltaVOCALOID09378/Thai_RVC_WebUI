@@ -2,7 +2,7 @@
 # ==============================================================================
 # 1. Date     : 27/12/2569 BE (27 December 2026 CE)
 # 2. File     : Program.py
-# 3. Version  : 6.0
+# 3. Version  : 6.1
 # 4. Credits  : Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
 #               Original by RVC-Project
 # 5. Location : Program.py (Project Root Directory)
@@ -23,19 +23,12 @@
 #            or losing VRAM models/jobs; wrapped Gradio layout in build_ui(hub=None) with
 #            Staff Backend Control & DiffSinger AI (:20320) Dual-Server companion bar;
 #            guarded launch block under if __name__ == "__main__".
-#    - v5.5: Fixed Windows asyncio _ProactorBasePipeTransport._call_connection_lost
-#            ConnectionResetError [WinError 10054] on Gradio/Uvicorn disconnect via
-#            WindowsSelectorEventLoopPolicy + safe _call_connection_lost teardown guard.
-#    - v5.4: Fixed silent/blank training progress & missing notifications.
-#    - v5.3: Fixed batch_render_tracker & background batch log freeze after 40 files (sliding-window diff),
-#            added auto-load model guard when vc.net_g is None, and fixed _on_select_model false ready banner.
-#    - v5.1: Fixed logging.basicConfig order (force=True), added atexit subprocess
-#            cleanup, preserved ::1 in NO_PROXY, guarded _batch_render_lock in
-#            background mode, fixed DirectML F0 live log polling, clamped np7/spk_id,
-#            added Step 1/2 error gates in train1key, hardened FAISS float32/npy
-#            filtering, and improved _find_available_port bind check.
-#    - v5.2: Guarded optional python-dotenv import with actionable warning and
-#            lightweight built-in .env fallback so missing dotenv never aborts boot.
+#    - v6.1: Enforced AGENTS.md §21 (atomic FAISS <model_name>.index in assets/indices/ only),
+#            added 3-Slot Ordered Batch Render Queue (Queue #1 top priority -> #2 -> #3 with
+#            numbered headers, clear divider lines, and per-slot model/index pre-selection),
+#            added immediate oto.ini export during rendering, restored single-instance training
+#            locks + graceful save-and-stop (.stop_training) + vc_single_safe model auto-reload,
+#            and auto-refreshed all model/index dropdowns after training/index/stop.
 # ==============================================================================
 
 import argparse
@@ -50,6 +43,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import traceback
 import warnings
@@ -174,12 +168,12 @@ except Exception as _fairseq_err:
 load_dotenv(os.path.join(now_dir, ".env"))
 
 DEFAULT_WEIGHT_ROOT = os.path.join(now_dir, "assets", "weights")
-DEFAULT_INDEX_ROOT = os.path.join(now_dir, "logs")
+DEFAULT_INDEX_ROOT = os.path.join(now_dir, "assets", "indices")
 DEFAULT_UVR5_ROOT = os.path.join(now_dir, "assets", "uvr5_weights")
 DEFAULT_RMVPE_ROOT = os.path.join(now_dir, "assets", "rmvpe")
 
 os.environ.setdefault("weight_root", DEFAULT_WEIGHT_ROOT)
-os.environ.setdefault("index_root", DEFAULT_INDEX_ROOT)
+os.environ["index_root"] = DEFAULT_INDEX_ROOT
 os.environ.setdefault("weight_uvr5_root", DEFAULT_UVR5_ROOT)
 os.environ.setdefault("rmvpe_root", DEFAULT_RMVPE_ROOT)
 
@@ -223,7 +217,8 @@ from infer.modules.openutau_vb_maker import (
 )
 from infer.modules.session_manager import BackgroundJobManager, SessionBackupManager
 from infer.modules.uvr5.modules import uvr
-from infer.modules.vc.modules import VC
+from infer.modules.vc.modules import VC, export_oto_companions
+from infer.modules.vc.utils import get_index_path_from_model
 from utils import PoliteLogger
 
 try:
@@ -300,7 +295,7 @@ else:
 
 weight_root = os.getenv("weight_root") or DEFAULT_WEIGHT_ROOT
 weight_uvr5_root = os.getenv("weight_uvr5_root") or DEFAULT_UVR5_ROOT
-index_root = os.getenv("index_root") or DEFAULT_INDEX_ROOT
+index_root = DEFAULT_INDEX_ROOT
 
 
 # ==============================================================================
@@ -357,10 +352,11 @@ def scan_rvc_assets():
         if os.path.exists(weight_root) else []
     )
     found_indexes = []
-    if os.path.exists(index_root):
-        for root, _, files in os.walk(index_root, topdown=False):
+    # AGENTS.md §21: สแกนไฟล์ดัชนี .index เฉพาะใน assets/indices/ เท่านั้น (ไม่สแกน logs/)
+    if os.path.exists(DEFAULT_INDEX_ROOT):
+        for root, _, files in os.walk(DEFAULT_INDEX_ROOT, topdown=False):
             for name in files:
-                if name.endswith(".index") and "trained" not in name:
+                if name.endswith(".index") and not name.startswith("trained_IVF") and "trained" not in name:
                     found_indexes.append(os.path.join(root, name).replace("\\", "/"))
     uvr_models = (
         [e.name[:-4] if e.name.lower().endswith(".pth") else e.name for e in os.scandir(weight_uvr5_root)
@@ -404,8 +400,10 @@ def clear_vram():
 
 
 def vc_single_safe(
+    model_name,
     spk_id,
     input_audio_path,
+    single_opt_dir,
     vc_transform,
     f0_file,
     f0method,
@@ -417,13 +415,15 @@ def vc_single_safe(
     rms_mix_rate,
     protect,
 ):
-    """ห่อหุ้ม vc.vc_single เพื่อล้างเครื่องหมายคำพูดออกจากพาธ บันทึกเซสชัน และคืน VRAM อัตโนมัติ"""
+    """ห่อหุ้ม vc.vc_single: โหลด/รีโหลดโมเดลล่าสุดอัตโนมัติ บันทึกเสียง+ส่งออก oto.ini ทันทีเมื่อระบุโฟลเดอร์ส่งออก และคืน VRAM"""
     clean_audio = _sanitize_path(input_audio_path)
+    clean_opt_dir = _sanitize_path(single_opt_dir)
     clean_idx1 = _sanitize_path(file_index)
     clean_idx2 = _sanitize_path(file_index2) if isinstance(file_index2, str) else file_index2
 
     session_mgr.save_fields({
         "input_audio0": clean_audio,
+        "single_opt_dir0": clean_opt_dir,
         "vc_transform0": vc_transform,
         "f0method0": f0method,
         "file_index1": clean_idx1,
@@ -445,12 +445,25 @@ def vc_single_safe(
         )
     if clean_idx1 and not os.path.isfile(clean_idx1):
         return PoliteLogger.input_error("invalid_index"), None
+
+    if hasattr(vc, "ensure_model_loaded"):
+        if not vc.ensure_model_loaded(model_name):
+            return (
+                f"❌ [ERR] ยังไม่ได้เลือกหรือโหลดโมเดลเสียงเป้าหมายไม่สำเร็จ ({model_name or 'ไม่ได้เลือกโมเดล'}) — กรุณาเลือกไฟล์ .pth ด้านบน",
+                None,
+            )
+    elif getattr(vc, "net_g", None) is None or getattr(vc, "pipeline", None) is None:
+        if model_name:
+            vc.get_vc(model_name)
+        if getattr(vc, "net_g", None) is None or getattr(vc, "pipeline", None) is None:
+            return f"❌ [ERR] โหลดโมเดลเสียงเป้าหมายไม่สำเร็จ: {model_name}", None
+
     try:
         safe_spk = int(spk_id)
     except (TypeError, ValueError):
         safe_spk = 0
     try:
-        return vc.vc_single(
+        info, audio_tuple = vc.vc_single(
             safe_spk,
             clean_audio,
             vc_transform,
@@ -464,6 +477,27 @@ def vc_single_safe(
             rms_mix_rate,
             protect,
         )
+        if audio_tuple is not None and clean_opt_dir:
+            try:
+                import soundfile as _sf
+
+                os.makedirs(clean_opt_dir, exist_ok=True)
+                out_sr, out_wav = audio_tuple
+                out_wav_path = os.path.join(
+                    clean_opt_dir,
+                    f"{os.path.splitext(os.path.basename(clean_audio))[0]}.wav",
+                )
+                _sf.write(out_wav_path, out_wav, out_sr)
+                oto_files = export_oto_companions(clean_audio, clean_opt_dir)
+                oto_note = (
+                    f" | 📄 ส่งออกไฟล์ประกอบ ({', '.join(os.path.basename(p) for p in oto_files)}) เรียบร้อยแล้ว"
+                    if oto_files
+                    else ""
+                )
+                info = f"{info}\n💾 บันทึกไฟล์ส่งออกทันที: {out_wav_path}{oto_note}"
+            except Exception as save_exc:
+                info = f"{info}\n⚠️ บันทึกไฟล์ส่งออก/oto.ini ไม่สำเร็จ: {save_exc}"
+        return info, audio_tuple
     finally:
         gc.collect()
         if torch.cuda.is_available():
@@ -575,11 +609,16 @@ def batch_render_tracker(
             safe_spk_id = 0
         if clean_opt_input:
             os.makedirs(clean_opt_input, exist_ok=True)
-        if getattr(vc, "net_g", None) is None or getattr(vc, "pipeline", None) is None:
-            vc.get_vc(model_name)
-        if getattr(vc, "net_g", None) is None or getattr(vc, "pipeline", None) is None:
-            yield f"❌ [ERR] โหลดโมเดลเสียงเป้าหมายไม่สำเร็จ: {model_name}"
-            return
+        if hasattr(vc, "ensure_model_loaded"):
+            if not vc.ensure_model_loaded(model_name):
+                yield f"❌ [ERR] โหลดโมเดลเสียงเป้าหมายไม่สำเร็จ: {model_name}"
+                return
+        else:
+            if getattr(vc, "net_g", None) is None or getattr(vc, "pipeline", None) is None:
+                vc.get_vc(model_name)
+            if getattr(vc, "net_g", None) is None or getattr(vc, "pipeline", None) is None:
+                yield f"❌ [ERR] โหลดโมเดลเสียงเป้าหมายไม่สำเร็จ: {model_name}"
+                return
 
         generator = vc.vc_multi(
             safe_spk_id, clean_dir_input, clean_opt_input, inputs, vc_transform,
@@ -671,11 +710,16 @@ def start_batch_render_background(
             safe_spk = int(spk_id) if spk_id else 0
         except (TypeError, ValueError):
             safe_spk = 0
-        if getattr(vc, "net_g", None) is None or getattr(vc, "pipeline", None) is None:
-            vc.get_vc(model_name)
-        if getattr(vc, "net_g", None) is None or getattr(vc, "pipeline", None) is None:
-            log_cb(f"❌ [ERR] โหลดโมเดลเสียงเป้าหมายไม่สำเร็จ: {model_name}")
-            return
+        if hasattr(vc, "ensure_model_loaded"):
+            if not vc.ensure_model_loaded(model_name):
+                log_cb(f"❌ [ERR] โหลดโมเดลเสียงเป้าหมายไม่สำเร็จ: {model_name}")
+                return
+        else:
+            if getattr(vc, "net_g", None) is None or getattr(vc, "pipeline", None) is None:
+                vc.get_vc(model_name)
+            if getattr(vc, "net_g", None) is None or getattr(vc, "pipeline", None) is None:
+                log_cb(f"❌ [ERR] โหลดโมเดลเสียงเป้าหมายไม่สำเร็จ: {model_name}")
+                return
         gen = vc.vc_multi(
             safe_spk, clean_dir_input, clean_opt_input, None, vc_transform,
             f0method, clean_idx1, clean_idx2, index_rate, filter_radius,
@@ -711,6 +755,262 @@ def start_batch_render_background(
     )
 
 
+def _auto_index_for_queue_model(model_name: str):
+    """จับคู่ไฟล์ .index ใน assets/indices/ อัตโนมัติเมื่อเลือกโมเดลล่วงหน้าในแต่ละคิว"""
+    if not model_name:
+        return gr.update(value="")
+    matched = get_index_path_from_model(model_name)
+    return gr.update(value=matched if matched else "")
+
+
+def _collect_ordered_queue_slots(
+    fallback_model,
+    q1_en, q1_model, q1_dir, q1_opt, q1_pitch, q1_idx, q1_fmt,
+    q2_en, q2_model, q2_dir, q2_opt, q2_pitch, q2_idx, q2_fmt,
+    q3_en, q3_model, q3_dir, q3_opt, q3_pitch, q3_idx, q3_fmt,
+    q1_uploads=None,
+):
+    """รวบรวมคิวเรนเดอร์แบบหมู่ทั้ง 3 คิวตามลำดับตายตัว (คิวที่ 1 บนสุด -> คิวที่ 2 -> คิวที่ 3)"""
+    raw_slots = [
+        (1, bool(q1_en), q1_model or fallback_model, q1_dir, q1_opt, q1_pitch, q1_idx, q1_fmt, q1_uploads),
+        (2, bool(q2_en), q2_model or fallback_model, q2_dir, q2_opt, q2_pitch, q2_idx, q2_fmt, None),
+        (3, bool(q3_en), q3_model or fallback_model, q3_dir, q3_opt, q3_pitch, q3_idx, q3_fmt, None),
+    ]
+    active_slots = []
+    for slot_no, enabled, m_name, s_dir, o_dir, pitch_v, idx_v, fmt_v, uploads in raw_slots:
+        if not enabled:
+            continue
+        clean_src = _sanitize_path(s_dir)
+        clean_opt = _sanitize_path(o_dir) or os.path.join(now_dir, f"opt_rvc_q{slot_no}")
+        clean_idx = _sanitize_path(idx_v) if isinstance(idx_v, str) else ""
+        if not clean_idx and m_name:
+            clean_idx = get_index_path_from_model(m_name)
+        active_slots.append({
+            "slot": slot_no,
+            "model": str(m_name or "").strip(),
+            "dir_input": clean_src,
+            "opt_input": clean_opt,
+            "pitch": pitch_v if pitch_v is not None else 0,
+            "index_path": clean_idx,
+            "format": (str(fmt_v or "wav").strip().lower() or "wav"),
+            "uploads": uploads,
+        })
+    return active_slots
+
+
+def run_batch_queue_3slots(
+    fallback_model, spk_id,
+    q1_en, q1_model, q1_dir, q1_opt, q1_pitch, q1_idx, q1_fmt, q1_uploads,
+    q2_en, q2_model, q2_dir, q2_opt, q2_pitch, q2_idx, q2_fmt,
+    q3_en, q3_model, q3_dir, q3_opt, q3_pitch, q3_idx, q3_fmt,
+    f0method, file_index_custom, index_rate, filter_radius, resample_sr, rms_mix_rate, protect,
+):
+    """รันคิวเรนเดอร์แบบหมู่ 3 คิวตามลำดับ #1 -> #2 -> #3 (คิวที่ 1 ด้านบนสุดเริ่มก่อนเสมอ + ส่งออก oto.ini ทันที)"""
+    session_mgr.save_fields({
+        "q1_enabled": bool(q1_en), "q1_model": q1_model or "", "dir_input": _sanitize_path(q1_dir), "opt_input": _sanitize_path(q1_opt), "vc_transform1": q1_pitch, "format1": q1_fmt,
+        "q2_enabled": bool(q2_en), "q2_model": q2_model or "", "q2_dir_input": _sanitize_path(q2_dir), "q2_opt_input": _sanitize_path(q2_opt), "q2_pitch": q2_pitch, "q2_format": q2_fmt,
+        "q3_enabled": bool(q3_en), "q3_model": q3_model or "", "q3_dir_input": _sanitize_path(q3_dir), "q3_opt_input": _sanitize_path(q3_opt), "q3_pitch": q3_pitch, "q3_format": q3_fmt,
+        "f0method1": f0method, "file_index3": _sanitize_path(file_index_custom), "index_rate2": index_rate,
+        "filter_radius1": filter_radius, "resample_sr1": resample_sr, "rms_mix_rate1": rms_mix_rate, "protect1": protect,
+    })
+
+    slots = _collect_ordered_queue_slots(
+        fallback_model,
+        q1_en, q1_model, q1_dir, q1_opt, q1_pitch, q1_idx, q1_fmt,
+        q2_en, q2_model, q2_dir, q2_opt, q2_pitch, q2_idx, q2_fmt,
+        q3_en, q3_model, q3_dir, q3_opt, q3_pitch, q3_idx, q3_fmt,
+        q1_uploads=q1_uploads,
+    )
+    if not slots:
+        yield "⚠️ [WRN] กรุณาเปิดใช้งานอย่างน้อย 1 คิว (คิวที่ 1, 2 หรือ 3) ก่อนเริ่มเรนเดอร์แบบหมู่"
+        return
+
+    if not _batch_render_lock.acquire(blocking=False):
+        yield PoliteLogger.queue_status("working")
+        return
+
+    try:
+        try:
+            safe_spk_id = int(spk_id) if spk_id else 0
+        except (TypeError, ValueError):
+            safe_spk_id = 0
+        custom_idx = _sanitize_path(file_index_custom)
+        log_history = deque(maxlen=40)
+        summary_lines = []
+        total_slots = len(slots)
+
+        for order_idx, slot in enumerate(slots, start=1):
+            if getattr(vc, "cancel_flag", False):
+                summary_lines.append("🛑 ยกเลิกคิวที่เหลือตามคำสั่งผู้ใช้")
+                break
+            s_no = slot["slot"]
+            m_name = slot["model"]
+            s_dir = slot["dir_input"]
+            o_dir = slot["opt_input"]
+            s_uploads = slot["uploads"]
+
+            header_line = f"━━━ 🔢 คิวที่ {s_no} (ลำดับทำงาน {order_idx}/{total_slots}) | โมเดล: {m_name or 'ไม่ได้เลือก'} ━━━"
+            log_history.appendleft(header_line)
+            yield "🟢 ระบบคิวเรนเดอร์แบบหมู่ 3 คิว (Queue #1 → #2 → #3 | รองรับ oto.ini อัตโนมัติ):\n" + "=" * 64 + "\n" + "\n".join(log_history)
+
+            if not m_name:
+                msg = f"❌ [คิวที่ {s_no}] ข้าม — ยังไม่ได้เลือกโมเดลเสียงเป้าหมาย (.pth)"
+                summary_lines.append(msg)
+                log_history.appendleft(msg)
+                continue
+            if not s_dir and not s_uploads:
+                msg = f"❌ [คิวที่ {s_no}] ข้าม — ยังไม่ได้ระบุโฟลเดอร์ต้นฉบับหรืออัปโหลดไฟล์"
+                summary_lines.append(msg)
+                log_history.appendleft(msg)
+                continue
+            if s_dir and not os.path.isdir(s_dir):
+                msg = f"❌ [คิวที่ {s_no}] ข้าม — ไม่พบโฟลเดอร์ต้นฉบับ: {s_dir}"
+                summary_lines.append(msg)
+                log_history.appendleft(msg)
+                continue
+
+            os.makedirs(o_dir, exist_ok=True)
+            if not vc.ensure_model_loaded(m_name):
+                msg = f"❌ [คิวที่ {s_no}] โหลดโมเดลไม่สำเร็จ: {m_name}"
+                summary_lines.append(msg)
+                log_history.appendleft(msg)
+                continue
+
+            slot_idx1 = custom_idx if (s_no == 1 and custom_idx) else ""
+            slot_idx2 = slot["index_path"]
+            file_counter = 0
+            prev_window = []
+            gen = vc.vc_multi(
+                safe_spk_id, s_dir, o_dir, s_uploads, slot["pitch"],
+                f0method, slot_idx1, slot_idx2, index_rate, filter_radius,
+                resample_sr, rms_mix_rate, protect, slot["format"],
+            )
+            for log in gen:
+                lines = [ln for ln in str(log).splitlines() if ln.strip()]
+                overlap = 0
+                if prev_window:
+                    max_ov = min(len(prev_window), len(lines))
+                    for k in range(max_ov, 0, -1):
+                        if prev_window[-k:] == lines[:k]:
+                            overlap = k
+                            break
+                for ln in lines[overlap:]:
+                    if "->" in ln:
+                        file_counter += 1
+                        log_history.appendleft(f"🎙️ [Q{s_no}#{file_counter}] {ln.strip()}")
+                    else:
+                        log_history.appendleft(f"[Q{s_no}] {ln.strip()}")
+                prev_window = lines
+                yield "🟢 ระบบคิวเรนเดอร์แบบหมู่ 3 คิว (Queue #1 → #2 → #3 | รองรับ oto.ini อัตโนมัติ):\n" + "=" * 64 + "\n" + "\n".join(log_history)
+
+            _normalize_rendered_filenames(o_dir)
+            done_msg = f"✅ [คิวที่ {s_no}] เสร็จสมบูรณ์ ({file_counter} ไฟล์) | โมเดล: {m_name} -> {o_dir}"
+            summary_lines.append(done_msg)
+            log_history.appendleft(done_msg)
+            gc.collect()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+
+        final_report = (
+            "🎉 สรุปผลการเรนเดอร์แบบหมู่ครบตามลำดับคิว (Queue #1 → #2 → #3):\n"
+            + "=" * 64 + "\n"
+            + "\n".join(summary_lines) + "\n"
+            + "-" * 64 + "\n"
+            + "\n".join(list(log_history)[:20])
+        )
+        yield final_report
+    except Exception as exc:
+        yield f"❌ [ERR] เกิดข้อผิดพลาดในระบบคิว 3 คิว: {exc}\n{traceback.format_exc()}"
+    finally:
+        _batch_render_lock.release()
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+
+
+def start_batch_queue_background(
+    fallback_model, spk_id,
+    q1_en, q1_model, q1_dir, q1_opt, q1_pitch, q1_idx, q1_fmt,
+    q2_en, q2_model, q2_dir, q2_opt, q2_pitch, q2_idx, q2_fmt,
+    q3_en, q3_model, q3_dir, q3_opt, q3_pitch, q3_idx, q3_fmt,
+    f0method, file_index_custom, index_rate, filter_radius, resample_sr, rms_mix_rate, protect,
+):
+    """รันคิวเรนเดอร์แบบหมู่ทั้ง 3 คิว (#1 -> #2 -> #3) ในโหมดพื้นหลัง (ปิดหน้าเว็บได้ + ส่งออก oto.ini อัตโนมัติ)"""
+    slots = _collect_ordered_queue_slots(
+        fallback_model,
+        q1_en, q1_model, q1_dir, q1_opt, q1_pitch, q1_idx, q1_fmt,
+        q2_en, q2_model, q2_dir, q2_opt, q2_pitch, q2_idx, q2_fmt,
+        q3_en, q3_model, q3_dir, q3_opt, q3_pitch, q3_idx, q3_fmt,
+    )
+    if not slots:
+        return "⚠️ [WRN] กรุณาเปิดใช้งานอย่างน้อย 1 คิว (คิวที่ 1, 2 หรือ 3) ก่อนเริ่มงานพื้นหลัง"
+
+    custom_idx = _sanitize_path(file_index_custom)
+
+    def _bg_queue_worker(log_cb, cancel_event):
+        if not _batch_render_lock.acquire(blocking=False):
+            log_cb("⚠️ [WRN] มีงานเรนเดอร์กำลังทำงานอยู่แล้ว กรุณารอสักครู่")
+            return
+        try:
+            try:
+                safe_spk = int(spk_id) if spk_id else 0
+            except (TypeError, ValueError):
+                safe_spk = 0
+            for order_idx, slot in enumerate(slots, start=1):
+                if cancel_event.is_set():
+                    log_cb("🛑 ยกเลิกคิวที่เหลือตามคำสั่งผู้ใช้")
+                    break
+                s_no = slot["slot"]
+                m_name = slot["model"]
+                s_dir = slot["dir_input"]
+                o_dir = slot["opt_input"]
+                log_cb(f"━━━ 🔢 เริ่มคิวที่ {s_no} (ลำดับ {order_idx}/{len(slots)}) | โมเดล: {m_name} ━━━")
+                if not m_name or not s_dir or not os.path.isdir(s_dir):
+                    log_cb(f"⚠️ [คิวที่ {s_no}] ข้ามเนื่องจากไม่ได้เลือกโมเดลหรือโฟลเดอร์ต้นฉบับไม่ถูกต้อง")
+                    continue
+                os.makedirs(o_dir, exist_ok=True)
+                if not vc.ensure_model_loaded(m_name):
+                    log_cb(f"❌ [คิวที่ {s_no}] โหลดโมเดลไม่สำเร็จ: {m_name}")
+                    continue
+                gen = vc.vc_multi(
+                    safe_spk, s_dir, o_dir, None, slot["pitch"],
+                    f0method, custom_idx if s_no == 1 else "", slot["index_path"],
+                    index_rate, filter_radius, resample_sr, rms_mix_rate, protect, slot["format"],
+                )
+                prev_window = []
+                for log_msg in gen:
+                    if cancel_event.is_set():
+                        if hasattr(vc, "cancel_render"):
+                            vc.cancel_render()
+                        log_cb(f"🛑 ยกเลิกงานพื้นหลังระหว่างคิวที่ {s_no}")
+                        break
+                    lines = [ln for ln in str(log_msg).splitlines() if ln.strip()]
+                    overlap = 0
+                    if prev_window:
+                        max_ov = min(len(prev_window), len(lines))
+                        for k in range(max_ov, 0, -1):
+                            if prev_window[-k:] == lines[:k]:
+                                overlap = k
+                                break
+                    for ln in lines[overlap:]:
+                        log_cb(f"[Q{s_no}] {ln.strip()}")
+                    prev_window = lines
+                _normalize_rendered_filenames(o_dir)
+                log_cb(f"✅ [คิวที่ {s_no}] เสร็จสมบูรณ์ -> {o_dir}")
+                gc.collect()
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+        finally:
+            _batch_render_lock.release()
+
+    slot_nums = " → ".join(f"#{s['slot']}" for s in slots)
+    return job_mgr.start_job(
+        job_key="batch_render",
+        title=f"RVC 3-Queue Batch ({slot_nums})",
+        target_fn=_bg_queue_worker,
+    )
+
+
 def safe_cancel_process():
     subproc_mgr.terminate_all()
     job_mgr.cancel_job("batch_render")
@@ -740,8 +1040,9 @@ def _on_select_model(sid, p0, p1):
 
 def change_choices():
     current_names, current_indexes, _ = scan_rvc_assets()
+    model_upd = gr.update(choices=current_names)
     idx_upd = gr.update(choices=current_indexes)
-    return gr.update(choices=current_names), idx_upd, idx_upd
+    return model_upd, idx_upd, model_upd, idx_upd, model_upd, idx_upd, model_upd, idx_upd
 
 
 def export_onnx(ModelPath, ExportedPath):
@@ -859,9 +1160,90 @@ def _clean_stem(filename: str) -> str:
     return os.path.splitext(base)[0]
 
 
-def _run_logged_subprocess(cmd, log_path: str, cwd: str = None):
+_active_train_lock = threading.Lock()
+_active_train_proc = None
+_active_train_exp_dir = ""
+_preprocess_lock = threading.Lock()
+_extract_lock = threading.Lock()
+_train1key_lock = threading.Lock()
+_active_stage_procs_lock = threading.Lock()
+_active_stage_procs: List[Popen] = []
+
+
+def _terminate_proc_tree(proc: Popen) -> None:
+    if proc is None or proc.poll() is not None:
+        return
+    try:
+        if os.name == "nt":
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                capture_output=True,
+                check=False,
+            )
+        else:
+            proc.terminate()
+            sleep(0.2)
+            if proc.poll() is None:
+                proc.kill()
+    except OSError:
+        pass
+    finally:
+        subproc_mgr.unregister(proc)
+
+
+def stop_active_training() -> str:
+    """หยุดโปรเซสฝึกสอนแบบบันทึกโมเดลก่อนหยุด (Graceful Save-and-Stop) พร้อมระบบ Force-Stop สำรอง"""
+    global _active_train_proc, _active_train_exp_dir
+    with _active_train_lock:
+        proc = _active_train_proc
+        exp_dir = _active_train_exp_dir
+
+    stopped_stage_pids = []
+    with _active_stage_procs_lock:
+        stage_procs = [p for p in _active_stage_procs if p is not None and p.poll() is None]
+        _active_stage_procs.clear()
+    for sp in stage_procs:
+        stopped_stage_pids.append(sp.pid)
+        _terminate_proc_tree(sp)
+
+    if proc is None or proc.poll() is not None:
+        if stopped_stage_pids:
+            return f"🛑 [STOP] หยุดโปรเซสเตรียมข้อมูล/สกัดฟีเจอร์ (PID={stopped_stage_pids}) เรียบร้อยแล้ว"
+        return "ℹ️ [INF] ขณะนี้ไม่มีโปรเซสฝึกสอน RVC ที่กำลังทำงานอยู่"
+
+    saved_gracefully = False
+    if exp_dir and os.path.isdir(exp_dir):
+        sig_path = os.path.join(exp_dir, ".stop_training")
+        try:
+            with open(sig_path, "w", encoding="utf-8") as sf_out:
+                sf_out.write("stop_and_save\n")
+            for _ in range(40):
+                if proc.poll() is not None:
+                    saved_gracefully = True
+                    break
+                sleep(0.25)
+        except OSError:
+            pass
+
+    if not saved_gracefully and proc.poll() is None:
+        _terminate_proc_tree(proc)
+
+    with _active_train_lock:
+        if _active_train_proc is proc:
+            _active_train_proc = None
+            _active_train_exp_dir = ""
+
+    if saved_gracefully:
+        return (
+            f"✅ [STOP-SAVE] บันทึกโมเดล .pth ล่าสุดลง assets/weights/ และหยุดการฝึกสอน (PID={proc.pid}) อย่างปลอดภัยแล้ว!\n"
+            "💡 ระบบได้รีเฟรชรายการโมเดลในแท็บ Inference และคิวเรนเดอร์ทั้ง 3 คิวให้เลือกใช้ทันที"
+        )
+    return f"🛑 [STOP] บังคับหยุดโปรเซสฝึกสอน RVC (PID={proc.pid}) เรียบร้อยแล้ว"
+
+
+def _run_logged_subprocess(cmd, log_path: str, cwd: str = None, capture_stdout_to_log: bool = True):
     """เปิดโปรเซสย่อยแบบ unbuffered พร้อมส่งต่อ stdout/stderr ลงไฟล์ Log ทันทีป้องกันหน้าจอนิ่งเงียบ (ประสานงานผ่าน staff.py)"""
-    if _staff_hub is not None and hasattr(_staff_hub, "run_logged_subprocess"):
+    if capture_stdout_to_log and _staff_hub is not None and hasattr(_staff_hub, "run_logged_subprocess"):
         return _staff_hub.run_logged_subprocess(cmd, log_path, cwd=cwd)
     run_cmd = list(cmd)
     if run_cmd and run_cmd[0] == PYTHON_EXE and "-u" not in run_cmd[1:3]:
@@ -870,12 +1252,18 @@ def _run_logged_subprocess(cmd, log_path: str, cwd: str = None):
     env["PYTHONUNBUFFERED"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONUTF8"] = "1"
+    if capture_stdout_to_log:
+        popen_stdout = subprocess.PIPE
+        popen_stderr = subprocess.STDOUT
+    else:
+        popen_stdout = subprocess.DEVNULL
+        popen_stderr = subprocess.PIPE
     p = subproc_mgr.register(
         Popen(
             run_cmd,
             cwd=cwd or now_dir,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
+            stdout=popen_stdout,
+            stderr=popen_stderr,
             bufsize=1,
             text=True,
             encoding="utf-8",
@@ -883,21 +1271,22 @@ def _run_logged_subprocess(cmd, log_path: str, cwd: str = None):
             env=env,
         )
     )
+    stream_to_pump = p.stdout if capture_stdout_to_log else p.stderr
 
     def _pump():
         try:
-            if p.stdout is None:
+            if stream_to_pump is None:
                 return
             with open(log_path, "a", encoding="utf-8", errors="replace") as lf:
-                for line in p.stdout:
+                for line in stream_to_pump:
                     lf.write(line)
                     lf.flush()
         except OSError:
             pass
         finally:
-            if p.stdout is not None:
+            if stream_to_pump is not None:
                 try:
-                    p.stdout.close()
+                    stream_to_pump.close()
                 except OSError:
                     pass
 
@@ -934,42 +1323,56 @@ def preprocess_dataset(trainset_dir, exp_dir, sr, n_p):
         yield "❌ [ERR] กรุณาระบุชื่อการทดลอง (Experiment Name) ก่อนดำเนินการ"
         return
 
-    sr_val = sr_dict.get(sr, 40000)
-    exp_path = os.path.join(now_dir, "logs", exp_dir.strip())
-    os.makedirs(exp_path, exist_ok=True)
-    log_path = os.path.join(exp_path, "preprocess.log")
+    if not _preprocess_lock.acquire(blocking=False):
+        yield "⚠️ [WRN] กำลังประมวลผลชุดข้อมูลเสียง (Preprocess) อยู่แล้ว — กรุณารอให้รอบปัจจุบันเสร็จสิ้นเพื่อป้องกันไฟล์ชนกัน (WinError 5)"
+        return
 
-    skipped_count = clean_dataset_folder(clean_trainset)
-    with open(log_path, "w", encoding="utf-8") as f:
-        if skipped_count > 0:
-            f.write(
-                f"ℹ️ [INF] พบไฟล์ที่ไม่ใช่ไฟล์เสียง {skipped_count} ไฟล์ (ระบบจะข้ามโดยไม่ลบไฟล์ต้นฉบับ)\n"
-            )
-        else:
-            f.write("✅ [INF] ชุดข้อมูลเสียงพร้อมสำหรับการประมวลผล RVC\n")
+    try:
+        sr_val = sr_dict.get(sr, 40000)
+        exp_path = os.path.join(now_dir, "logs", exp_dir.strip())
+        os.makedirs(exp_path, exist_ok=True)
+        log_path = os.path.join(exp_path, "preprocess.log")
 
-    per = getattr(config, "preprocess_per", 3.7 if config.is_half else 3.0)
-    cmd = [
-        PYTHON_EXE,
-        "infer/modules/train/preprocess.py",
-        clean_trainset,
-        str(sr_val),
-        str(max(1, int(n_p or 1))),
-        exp_path,
-        str(config.noparallel),
-        f"{per:.1f}",
-    ]
-    PoliteLogger.train_event("TRAIN_START", f"เริ่มเตรียมข้อมูลและคลีนเสียงสตูดิโอ (Preprocess): โปรเจกต์ {exp_dir} | SR={sr} | Threads={n_p}", f"CMD: {cmd}", context="TrainPreprocess")
-    p = _run_logged_subprocess(cmd, log_path, cwd=now_dir)
-    done = [False]
-    threading.Thread(target=if_done, args=(done, p), daemon=True).start()
-    while not done[0]:
-        yield _tail_log_file(log_path)
-        sleep(1)
-    final_log = _tail_log_file(log_path)
-    if p.returncode not in (0, None):
-        final_log += f"\n❌ [ERR] กระบวนการย่อยสิ้นสุดด้วยรหัสข้อผิดพลาด (Preprocess Exit Code: {p.returncode})"
-    yield final_log
+        skipped_count = clean_dataset_folder(clean_trainset)
+        with open(log_path, "w", encoding="utf-8") as f:
+            if skipped_count > 0:
+                f.write(
+                    f"ℹ️ [INF] พบไฟล์ที่ไม่ใช่ไฟล์เสียง {skipped_count} ไฟล์ (ระบบจะข้ามโดยไม่ลบไฟล์ต้นฉบับ)\n"
+                )
+            else:
+                f.write("✅ [INF] ชุดข้อมูลเสียงพร้อมสำหรับการประมวลผล RVC\n")
+
+        per = getattr(config, "preprocess_per", 3.7 if config.is_half else 3.0)
+        cmd = [
+            PYTHON_EXE,
+            "infer/modules/train/preprocess.py",
+            clean_trainset,
+            str(sr_val),
+            str(max(1, int(n_p or 1))),
+            exp_path,
+            str(config.noparallel),
+            f"{per:.1f}",
+        ]
+        PoliteLogger.train_event("TRAIN_START", f"เริ่มเตรียมข้อมูลและคลีนเสียงสตูดิโอ (Preprocess): โปรเจกต์ {exp_dir} | SR={sr} | Threads={n_p}", f"CMD: {cmd}", context="TrainPreprocess")
+        p = _run_logged_subprocess(cmd, log_path, cwd=now_dir, capture_stdout_to_log=False)
+        with _active_stage_procs_lock:
+            _active_stage_procs.append(p)
+        done = [False]
+        threading.Thread(target=if_done, args=(done, p), daemon=True).start()
+        try:
+            while not done[0]:
+                yield _tail_log_file(log_path)
+                sleep(1)
+        finally:
+            with _active_stage_procs_lock:
+                if p in _active_stage_procs:
+                    _active_stage_procs.remove(p)
+        final_log = _tail_log_file(log_path)
+        if p.returncode not in (0, None):
+            final_log += f"\n❌ [ERR] กระบวนการย่อยสิ้นสุดด้วยรหัสข้อผิดพลาด (Preprocess Exit Code: {p.returncode})"
+        yield final_log
+    finally:
+        _preprocess_lock.release()
 
 
 def extract_f0_feature(gpus, n_p, f0method, if_f0, exp_dir, version19, gpus_rmvpe):
@@ -984,97 +1387,120 @@ def extract_f0_feature(gpus, n_p, f0method, if_f0, exp_dir, version19, gpus_rmvp
         yield "❌ [ERR] กรุณาระบุชื่อการทดลอง (Experiment Name) ก่อนสกัดคุณลักษณะ"
         return
 
-    gpu_list = [g.strip() for g in str(gpus or "").split("-") if g.strip()] or ["0"]
-    exp_path = os.path.join(now_dir, "logs", exp_dir.strip())
-    os.makedirs(exp_path, exist_ok=True)
-    log_path = os.path.join(exp_path, "extract_f0_feature.log")
-    with open(log_path, "w", encoding="utf-8") as f:
-        f.write("")
+    if not _extract_lock.acquire(blocking=False):
+        yield "⚠️ [WRN] กำลังสกัดระดับเสียงและคุณลักษณะ (F0/HuBERT) อยู่แล้ว — กรุณารอให้รอบปัจจุบันเสร็จสิ้น"
+        return
 
-    f0_procs = []
-    if if_f0:
-        if f0method != "rmvpe_gpu":
-            cmd = [
-                PYTHON_EXE,
-                "infer/modules/train/extract/extract_f0_print.py",
-                exp_path,
-                str(max(1, int(n_p or 1))),
-                str(f0method),
-            ]
-            PoliteLogger.train_event("TRAIN_STAGE", f"เริ่มสกัดระดับเสียง Pitch ({f0method}) สำหรับโปรเจกต์ {exp_dir}", f"CMD: {cmd}", context="TrainExtractF0")
-            p = _run_logged_subprocess(cmd, log_path, cwd=now_dir)
-            f0_procs = [p]
-            done = [False]
-            threading.Thread(target=if_done, args=(done, p), daemon=True).start()
-        else:
-            rmvpe_gpus = [g.strip() for g in str(gpus_rmvpe or "").split("-") if g.strip()]
-            if rmvpe_gpus:
-                leng = len(rmvpe_gpus)
-                ps = []
-                for idx, n_g in enumerate(rmvpe_gpus):
-                    cmd = [
-                        PYTHON_EXE,
-                        "infer/modules/train/extract/extract_f0_rmvpe.py",
-                        str(leng),
-                        str(idx),
-                        str(n_g),
-                        exp_path,
-                        str(config.is_half),
-                    ]
-                    PoliteLogger.train_event("TRAIN_STAGE", f"เริ่มสกัดระดับเสียง RMVPE (GPU) สำหรับ {exp_dir}", f"CMD: {cmd}", context="TrainExtractF0")
-                    ps.append(_run_logged_subprocess(cmd, log_path, cwd=now_dir))
-                f0_procs = ps
-                done = [False]
-                threading.Thread(target=if_done_multi, args=(done, ps), daemon=True).start()
-            else:
+    try:
+        gpu_list = [g.strip() for g in str(gpus or "").split("-") if g.strip()] or ["0"]
+        exp_path = os.path.join(now_dir, "logs", exp_dir.strip())
+        os.makedirs(exp_path, exist_ok=True)
+        log_path = os.path.join(exp_path, "extract_f0_feature.log")
+        with open(log_path, "w", encoding="utf-8") as f:
+            f.write("")
+
+        f0_procs = []
+        if if_f0:
+            if f0method != "rmvpe_gpu":
                 cmd = [
                     PYTHON_EXE,
-                    "infer/modules/train/extract/extract_f0_rmvpe_dml.py",
+                    "infer/modules/train/extract/extract_f0_print.py",
                     exp_path,
+                    str(max(1, int(n_p or 1))),
+                    str(f0method),
                 ]
-                PoliteLogger.train_event("TRAIN_STAGE", f"เริ่มสกัดระดับเสียง RMVPE (DirectML) สำหรับ {exp_dir}", f"CMD: {cmd}", context="TrainExtractF0")
-                p = _run_logged_subprocess(cmd, log_path, cwd=now_dir)
+                PoliteLogger.train_event("TRAIN_STAGE", f"เริ่มสกัดระดับเสียง Pitch ({f0method}) สำหรับโปรเจกต์ {exp_dir}", f"CMD: {cmd}", context="TrainExtractF0")
+                p = _run_logged_subprocess(cmd, log_path, cwd=now_dir, capture_stdout_to_log=False)
                 f0_procs = [p]
                 done = [False]
                 threading.Thread(target=if_done, args=(done, p), daemon=True).start()
+            else:
+                rmvpe_gpus = [g.strip() for g in str(gpus_rmvpe or "").split("-") if g.strip()]
+                if rmvpe_gpus:
+                    leng = len(rmvpe_gpus)
+                    ps = []
+                    for idx, n_g in enumerate(rmvpe_gpus):
+                        cmd = [
+                            PYTHON_EXE,
+                            "infer/modules/train/extract/extract_f0_rmvpe.py",
+                            str(leng),
+                            str(idx),
+                            str(n_g),
+                            exp_path,
+                            str(config.is_half),
+                        ]
+                        PoliteLogger.train_event("TRAIN_STAGE", f"เริ่มสกัดระดับเสียง RMVPE (GPU) สำหรับ {exp_dir}", f"CMD: {cmd}", context="TrainExtractF0")
+                        ps.append(_run_logged_subprocess(cmd, log_path, cwd=now_dir, capture_stdout_to_log=False))
+                    f0_procs = ps
+                    done = [False]
+                    threading.Thread(target=if_done_multi, args=(done, ps), daemon=True).start()
+                else:
+                    cmd = [
+                        PYTHON_EXE,
+                        "infer/modules/train/extract/extract_f0_rmvpe_dml.py",
+                        exp_path,
+                    ]
+                    PoliteLogger.train_event("TRAIN_STAGE", f"เริ่มสกัดระดับเสียง RMVPE (DirectML) สำหรับ {exp_dir}", f"CMD: {cmd}", context="TrainExtractF0")
+                    p = _run_logged_subprocess(cmd, log_path, cwd=now_dir, capture_stdout_to_log=False)
+                    f0_procs = [p]
+                    done = [False]
+                    threading.Thread(target=if_done, args=(done, p), daemon=True).start()
 
-        while not done[0]:
-            yield _tail_log_file(log_path)
-            sleep(1)
-        f0_log = _tail_log_file(log_path)
-        bad_f0 = [proc.returncode for proc in f0_procs if proc.returncode not in (0, None)]
-        if bad_f0:
-            yield f0_log + f"\n❌ [ERR] กระบวนการสกัด F0 สิ้นสุดด้วยรหัสข้อผิดพลาด (Exit Code: {bad_f0})"
-            return
-        yield f0_log
+            with _active_stage_procs_lock:
+                _active_stage_procs.extend(f0_procs)
+            try:
+                while not done[0]:
+                    yield _tail_log_file(log_path)
+                    sleep(1)
+            finally:
+                with _active_stage_procs_lock:
+                    for fp in f0_procs:
+                        if fp in _active_stage_procs:
+                            _active_stage_procs.remove(fp)
+            f0_log = _tail_log_file(log_path)
+            bad_f0 = [proc.returncode for proc in f0_procs if proc.returncode not in (0, None)]
+            if bad_f0:
+                yield f0_log + f"\n❌ [ERR] กระบวนการสกัด F0 สิ้นสุดด้วยรหัสข้อผิดพลาด (Exit Code: {bad_f0})"
+                return
+            yield f0_log
 
-    leng = len(gpu_list)
-    ps = []
-    for idx, n_g in enumerate(gpu_list):
-        cmd = [
-            PYTHON_EXE,
-            "infer/modules/train/extract_feature_print.py",
-            str(config.device),
-            str(leng),
-            str(idx),
-            str(n_g),
-            exp_path,
-            str(version19),
-        ]
-        PoliteLogger.train_event("TRAIN_STAGE", f"เริ่มสกัดคุณลักษณะเสียง HuBERT ({version19}) สำหรับโปรเจกต์ {exp_dir}", f"CMD: {cmd}", context="TrainExtractFeature")
-        ps.append(_run_logged_subprocess(cmd, log_path, cwd=now_dir))
+        leng = len(gpu_list)
+        ps = []
+        for idx, n_g in enumerate(gpu_list):
+            cmd = [
+                PYTHON_EXE,
+                "infer/modules/train/extract_feature_print.py",
+                str(config.device),
+                str(leng),
+                str(idx),
+                str(n_g),
+                exp_path,
+                str(version19),
+            ]
+            PoliteLogger.train_event("TRAIN_STAGE", f"เริ่มสกัดคุณลักษณะเสียง HuBERT ({version19}) สำหรับโปรเจกต์ {exp_dir}", f"CMD: {cmd}", context="TrainExtractFeature")
+            ps.append(_run_logged_subprocess(cmd, log_path, cwd=now_dir, capture_stdout_to_log=False))
 
-    done = [False]
-    threading.Thread(target=if_done_multi, args=(done, ps), daemon=True).start()
-    while not done[0]:
-        yield _tail_log_file(log_path)
-        sleep(1)
+        with _active_stage_procs_lock:
+            _active_stage_procs.extend(ps)
+        done = [False]
+        threading.Thread(target=if_done_multi, args=(done, ps), daemon=True).start()
+        try:
+            while not done[0]:
+                yield _tail_log_file(log_path)
+                sleep(1)
+        finally:
+            with _active_stage_procs_lock:
+                for fp in ps:
+                    if fp in _active_stage_procs:
+                        _active_stage_procs.remove(fp)
 
-    feat_log = _tail_log_file(log_path)
-    bad_feat = [proc.returncode for proc in ps if proc.returncode not in (0, None)]
-    if bad_feat:
-        feat_log += f"\n❌ [ERR] กระบวนการสกัด Feature สิ้นสุดด้วยรหัสข้อผิดพลาด (Exit Code: {bad_feat})"
-    yield feat_log
+        feat_log = _tail_log_file(log_path)
+        bad_feat = [proc.returncode for proc in ps if proc.returncode not in (0, None)]
+        if bad_feat:
+            feat_log += f"\n❌ [ERR] กระบวนการสกัด Feature สิ้นสุดด้วยรหัสข้อผิดพลาด (Exit Code: {bad_feat})"
+        yield feat_log
+    finally:
+        _extract_lock.release()
 
 
 def click_train(
@@ -1227,21 +1653,36 @@ def click_train(
         f.write(init_banner + "\n")
     yield init_banner
 
+    global _active_train_proc, _active_train_exp_dir
+    with _active_train_lock:
+        prev_proc = _active_train_proc
+    if prev_proc is not None and prev_proc.poll() is None:
+        stop_active_training()
+        sleep(0.3)
+
     p = _run_logged_subprocess(cmd, log_file, cwd=now_dir)
+    with _active_train_lock:
+        _active_train_proc = p
+        _active_train_exp_dir = exp_dir
     done = [False]
     threading.Thread(target=if_done, args=(done, p), daemon=True).start()
 
-    start_ts = os.path.getmtime(log_file) if os.path.exists(log_file) else 0.0
     elapsed_sec = 0
-    while not done[0]:
-        sleep(1)
-        elapsed_sec += 1
-        live_text = _tail_log_file(log_file, max_lines=150).strip()
-        if not live_text:
-            live_text = init_banner
-        # แสดงเวลาทำงานปัจจุบันทุกวินาทีเพื่อให้เห็นความคืบหน้าชัดเจนแม้ช่วงกำลังโหลดโมเดล
-        status_footer = f"\n⏱️ [ALIVE] โปรเซสกำลังทำงาน (PID={p.pid} | ผ่านไปแล้ว {elapsed_sec} วินาที)..."
-        yield live_text + status_footer
+    try:
+        while not done[0]:
+            sleep(1)
+            elapsed_sec += 1
+            live_text = _tail_log_file(log_file, max_lines=150).strip()
+            if not live_text:
+                live_text = init_banner
+            # แสดงเวลาทำงานปัจจุบันทุกวินาทีเพื่อให้เห็นความคืบหน้าชัดเจนแม้ช่วงกำลังโหลดโมเดล
+            status_footer = f"\n⏱️ [ALIVE] โปรเซสกำลังทำงาน (PID={p.pid} | ผ่านไปแล้ว {elapsed_sec} วินาที)..."
+            yield live_text + status_footer
+    finally:
+        with _active_train_lock:
+            if _active_train_proc is p:
+                _active_train_proc = None
+                _active_train_exp_dir = ""
 
     # รอให้ pipe thread flush บรรทัดสุดท้ายลง train.log
     sleep(0.3)
@@ -1318,10 +1759,6 @@ def train_index(exp_dir1, version19):
     index_ivf = faiss.extract_index_ivf(index)
     index_ivf.nprobe = 1
     index.train(big_npy)
-    faiss.write_index(
-        index,
-        os.path.join(exp_dir, f"trained_IVF{n_ivf}_Flat_nprobe_{index_ivf.nprobe}_{exp_name}_{version19}.index"),
-    )
 
     infos.append("💾 [INF] กำลังเพิ่มข้อมูลลงดัชนี (Adding data to index)...")
     yield "\n".join(infos)
@@ -1329,13 +1766,30 @@ def train_index(exp_dir1, version19):
     for i in range(0, big_npy.shape[0], batch_size_add):
         index.add(big_npy[i : i + batch_size_add])
 
-    added_path = os.path.join(
-        exp_dir, f"added_IVF{n_ivf}_Flat_nprobe_{index_ivf.nprobe}_{exp_name}_{version19}.index"
-    )
-    faiss.write_index(index, added_path)
+    # AGENTS.md §21: ตั้งชื่อไฟล์ <model_name>.index ให้ตรงกับ .pth 100% และจัดเก็บใน assets/indices/ แบบ Atomic Write เสมอ
+    os.makedirs(DEFAULT_INDEX_ROOT, exist_ok=True)
+    target_index_path = os.path.join(DEFAULT_INDEX_ROOT, f"{exp_name}.index")
+    fd_idx, tmp_index_path = tempfile.mkstemp(prefix=f".{exp_name}_", suffix=".tmp.index", dir=DEFAULT_INDEX_ROOT)
+    os.close(fd_idx)
+    try:
+        try:
+            faiss.write_index(index, tmp_index_path)
+        except Exception:
+            # รองรับพาธภาษาไทย/Unicode บน Windows ผ่าน serialize_index
+            serialized = faiss.serialize_index(index)
+            with open(tmp_index_path, "wb") as f_idx:
+                f_idx.write(serialized.tobytes())
+        os.replace(tmp_index_path, target_index_path)
+    except Exception:
+        if os.path.exists(tmp_index_path):
+            try:
+                os.remove(tmp_index_path)
+            except OSError:
+                pass
+        raise
     del big_npy
     gc.collect()
-    infos.append(f"✅ [INF] สร้างดัชนีเสร็จสมบูรณ์: {added_path}")
+    infos.append(f"✅ [INF] สร้างดัชนีมาตรฐาน AGENTS.md §21 เสร็จสมบูรณ์: {target_index_path}")
     yield "\n".join(infos)
 
 
@@ -1534,6 +1988,20 @@ button, .gr-button, .tab-nav button {
     min-height: 48px !important;
     min-width: 48px !important;
 }
+.delta-queue-divider {
+    border: none !important;
+    height: 3px !important;
+    background: linear-gradient(90deg, #CC2200 0%, #FF4422 50%, #3A3A3A 100%) !important;
+    margin: 18px 0 !important;
+    border-radius: 2px !important;
+}
+.delta-queue-badge {
+    border-left: 5px solid #CC2200 !important;
+    padding: 6px 12px !important;
+    background-color: #201616 !important;
+    border-radius: 4px !important;
+    margin-bottom: 6px !important;
+}
 button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, a:focus-visible, [tabindex]:focus-visible {
     outline: 3px solid #FF8866 !important;
     outline-offset: 2px !important;
@@ -1566,8 +2034,8 @@ def build_ui(hub=None):
             subproc_mgr = hub.subproc_mgr
 
     # 5. RVC WebUI Layout / โครงสร้างหน้าเว็บ Gradio เฉพาะระบบ RVC
-    with gr.Blocks(title="DELTA RVC Studio v6.0 (Staff Hub + Hot-Reload UI)", css=custom_theme_css) as app:
-        gr.Markdown("# DELTA RVC Studio v6.0 (UI แยกศูนย์ควบคุมหลังบ้าน staff.py + DiffSinger AI คู่ขนาน)")
+    with gr.Blocks(title="DELTA RVC Studio v6.1 (3-Queue Batch + oto.ini + Staff Hub)", css=custom_theme_css) as app:
+        gr.Markdown("# DELTA RVC Studio v6.1 (3-Queue Batch + oto.ini Export + Staff Hub)")
         gr.Markdown(
             value="ระบบประมวลผลและฝึกสอนเสียง RVC โดยเฉพาะ พร้อมระบบบันทึก/กู้คืนเซสชันอัตโนมัติ ทำงานพื้นหลังต่อเนื่องแม้ปิดหน้าเว็บ และแท็บจัดเตรียมคลังเสียง OpenUtau <br>This software is open-source under the MIT license. The user holds sole responsibility for all generated and distributed content."
         )
@@ -1718,9 +2186,15 @@ def build_ui(hub=None):
                                         placeholder=os.path.join(now_dir, "Test.wav"),
                                         value=session_mgr.get_value("input_audio0", ""),
                                     )
+                                    single_opt_dir0 = gr.Textbox(
+                                        label="โฟลเดอร์ส่งออกไฟล์เดี่ยว + oto.ini อัตโนมัติ (Optional Single Export Dir)",
+                                        placeholder="เว้นว่างหากฟังตัวอย่างอย่างเดียว หรือระบุโฟลเดอร์เพื่อบันทึกไฟล์ + ส่งออก oto.ini ทันที",
+                                        value=session_mgr.get_value("single_opt_dir0", ""),
+                                        interactive=True,
+                                    )
                                     file_index1 = gr.Textbox(
                                         label="เส้นทางไฟล์ดัชนีระบุเอง (Custom Feature Index Path)",
-                                        placeholder="logs/model.index",
+                                        placeholder="assets/indices/model.index",
                                         value=session_mgr.get_value("file_index1", ""),
                                         interactive=True,
                                     )
@@ -1808,8 +2282,10 @@ def build_ui(hub=None):
                                 single_render_event = but0.click(
                                     vc_single_safe,
                                     [
+                                        sid0,
                                         spk_item,
                                         input_audio0,
+                                        single_opt_dir0,
                                         vc_transform0,
                                         f0_file,
                                         f0method0,
@@ -1852,152 +2328,249 @@ def build_ui(hub=None):
                                     [vc_transform0, f0method0, index_rate1, protect0, filter_radius0, rms_mix_rate0, vc_output1],
                                 )
 
-                    with gr.TabItem("การประมวลผลแบบชุด (Batch Processing)"):
+                    with gr.TabItem("การประมวลผลแบบชุด — คิวเรนเดอร์ 3 คิว (3-Slot Ordered Batch Queue)"):
                         gr.Markdown(
-                            "นำเข้าโฟลเดอร์ไฟล์เสียง หรืออัปโหลดหลายไฟล์เพื่อเรนเดอร์ด้วย RVC แบบต่อเนื่อง (รองรับโหมด Background ทำงานต่อแม้ปิดหน้าเว็บ)"
+                            "### 🔢 ระบบคิวเรนเดอร์แบบหมู่ 3 คิวตามลำดับ (Queue #1 บนสุดเริ่มเรนเดอร์ก่อนเสมอ → คิวที่ 2 → คิวที่ 3)\n"
+                            "- เลือก **โมเดลเสียง (`.pth`)** และ **ไฟล์ดัชนี (`.index` จาก `assets/indices/`)** ล่วงหน้าแยกได้อิสระในแต่ละคิว\n"
+                            "- รองรับการ **ส่งออกไฟล์ `oto.ini`** (และไฟล์เมทาดาต้า UTAU/OpenUtau) จากโฟลเดอร์ต้นฉบับไปยังโฟลเดอร์ปลายทางโดยอัตโนมัติทันที"
                         )
-                        with gr.Row():
-                            with gr.Column():
-                                vc_transform1 = gr.Number(
-                                    label="ปรับระดับเสียง (Pitch Shifting)",
-                                    value=session_mgr.get_value("vc_transform1", 0),
+
+                        # --- คิวที่ 1 (บนสุด — เรนเดอร์ก่อนเสมอ) ---
+                        with gr.Group():
+                            gr.HTML("<div class='delta-queue-badge'><b>🥇 คิวที่ 1 (Queue #1 — คิวบนสุด ได้รับการเรนเดอร์ก่อนเสมอ / Top Priority)</b></div>")
+                            with gr.Row():
+                                q1_enabled = gr.Checkbox(
+                                    label="เปิดใช้งานคิวที่ 1 (Enable Queue #1)",
+                                    value=session_mgr.get_value("q1_enabled", True),
+                                    interactive=True,
                                 )
-                                opt_input = gr.Textbox(
-                                    label="ไดเรกทอรีส่งออก (Output Directory)",
-                                    value=session_mgr.get_value("opt_input", os.path.join(now_dir, "opt_rvc")),
-                                )
-                                file_index3 = gr.Textbox(
-                                    label="เส้นทางไฟล์ดัชนี (Feature Index Path)",
-                                    value=session_mgr.get_value("file_index3", ""),
+                                q1_model = gr.Dropdown(
+                                    label="1. เลือกโมเดลล่วงหน้า คิวที่ 1 (Queue #1 Model .pth)",
+                                    choices=names,
+                                    value=session_mgr.get_value("q1_model", names[0] if names else None),
                                     interactive=True,
                                 )
                                 file_index4 = gr.Dropdown(
-                                    label="เลือกไฟล์ดัชนีอัตโนมัติ (Auto-Select Index)",
+                                    label="ดัชนีคิวที่ 1 อัตโนมัติ (Queue #1 Index — assets/indices/)",
                                     choices=index_paths,
                                     interactive=True,
                                 )
-                                f0method1 = gr.Radio(
-                                    label="อัลกอริทึมวิเคราะห์ระดับเสียง (Pitch Extraction Algorithm)",
-                                    choices=(
-                                        ["pm", "harvest", "crepe", "rmvpe"]
-                                        if config.dml is False
-                                        else ["pm", "harvest", "rmvpe"]
-                                    ),
-                                    value=session_mgr.get_value("f0method1", "rmvpe"),
-                                    interactive=True,
+                            with gr.Row():
+                                dir_input = gr.Textbox(
+                                    label="โฟลเดอร์ต้นฉบับ คิวที่ 1 (Queue #1 Source Dir — รองรับ oto.ini)",
+                                    value=session_mgr.get_value("dir_input", ""),
+                                    placeholder=os.path.join(now_dir, "dataset"),
+                                )
+                                opt_input = gr.Textbox(
+                                    label="โฟลเดอร์ส่งออก คิวที่ 1 (Queue #1 Output Dir + oto.ini)",
+                                    value=session_mgr.get_value("opt_input", os.path.join(now_dir, "opt_rvc")),
+                                )
+                            with gr.Row():
+                                vc_transform1 = gr.Number(
+                                    label="ปรับระดับเสียง คิวที่ 1 (Pitch #1)",
+                                    value=session_mgr.get_value("vc_transform1", 0),
                                 )
                                 format1 = gr.Radio(
-                                    label="รูปแบบไฟล์ปลายทาง (Export Format)",
+                                    label="รูปแบบไฟล์ คิวที่ 1 (Format #1)",
                                     choices=["wav", "flac", "mp3", "m4a"],
                                     value=session_mgr.get_value("format1", "wav"),
                                     interactive=True,
                                 )
-
-                            with gr.Column():
-                                resample_sr1 = gr.Slider(
-                                    minimum=0,
-                                    maximum=48000,
-                                    step=1,
-                                    label="ปรับอัตราสุ่มตัวอย่างซ้ำ (Resampling Rate)",
-                                    value=session_mgr.get_value("resample_sr1", 0),
-                                    interactive=True,
-                                )
-                                rms_mix_rate1 = gr.Slider(
-                                    minimum=0,
-                                    maximum=1,
-                                    label="ความเข้มข้นของการผสานระดับเสียง (Volume Envelope Mix Rate)",
-                                    value=session_mgr.get_value("rms_mix_rate1", 0.25),
-                                    interactive=True,
-                                )
-                                protect1 = gr.Slider(
-                                    minimum=0,
-                                    maximum=0.5,
-                                    step=0.01,
-                                    label="การปกป้องพยัญชนะและเสียงหายใจ (Breath Protection)",
-                                    value=session_mgr.get_value("protect1", 0.45),
-                                    interactive=True,
-                                )
-                                filter_radius1 = gr.Slider(
-                                    minimum=0,
-                                    maximum=7,
-                                    step=1,
-                                    label="รัศมีตัวกรองเสียงรบกวน (Median Filter Radius)",
-                                    value=session_mgr.get_value("filter_radius1", 1),
-                                    interactive=True,
-                                )
-                                index_rate2 = gr.Slider(
-                                    minimum=0,
-                                    maximum=1,
-                                    label="สัดส่วนการใช้อิทธิพลดัชนี (Index Influence Ratio)",
-                                    value=session_mgr.get_value("index_rate2", 0),
-                                    interactive=True,
+                                inputs = gr.File(
+                                    file_count="multiple", label="หรือ อัปโหลดไฟล์เข้า คิวที่ 1 (รวม oto.ini ได้)"
                                 )
 
-                        with gr.Row():
-                            dir_input = gr.Textbox(
-                                label="เส้นทางโฟลเดอร์ต้นฉบับ (Source Directory Path)",
-                                value=session_mgr.get_value("dir_input", ""),
-                                placeholder=os.path.join(now_dir, "dataset"),
-                            )
-                            inputs = gr.File(
-                                file_count="multiple", label="หรือ อัปโหลดไฟล์เสียงหลายไฟล์ (Or Upload Multiple Files)"
-                            )
+                        gr.HTML("<hr class='delta-queue-divider' />")
+
+                        # --- คิวที่ 2 (ลำดับที่ 2) ---
+                        with gr.Group():
+                            gr.HTML("<div class='delta-queue-badge'><b>🥈 คิวที่ 2 (Queue #2 — เรนเดอร์ลำดับที่ 2 หลังจบคิวที่ 1)</b></div>")
+                            with gr.Row():
+                                q2_enabled = gr.Checkbox(
+                                    label="เปิดใช้งานคิวที่ 2 (Enable Queue #2)",
+                                    value=session_mgr.get_value("q2_enabled", False),
+                                    interactive=True,
+                                )
+                                q2_model = gr.Dropdown(
+                                    label="2. เลือกโมเดลล่วงหน้า คิวที่ 2 (Queue #2 Model .pth)",
+                                    choices=names,
+                                    value=session_mgr.get_value("q2_model", None),
+                                    interactive=True,
+                                )
+                                q2_index = gr.Dropdown(
+                                    label="ดัชนีคิวที่ 2 อัตโนมัติ (Queue #2 Index — assets/indices/)",
+                                    choices=index_paths,
+                                    interactive=True,
+                                )
+                            with gr.Row():
+                                q2_dir_input = gr.Textbox(
+                                    label="โฟลเดอร์ต้นฉบับ คิวที่ 2 (Queue #2 Source Dir — รองรับ oto.ini)",
+                                    value=session_mgr.get_value("q2_dir_input", ""),
+                                    placeholder=os.path.join(now_dir, "dataset_q2"),
+                                )
+                                q2_opt_input = gr.Textbox(
+                                    label="โฟลเดอร์ส่งออก คิวที่ 2 (Queue #2 Output Dir + oto.ini)",
+                                    value=session_mgr.get_value("q2_opt_input", os.path.join(now_dir, "opt_rvc_q2")),
+                                )
+                            with gr.Row():
+                                q2_pitch = gr.Number(
+                                    label="ปรับระดับเสียง คิวที่ 2 (Pitch #2)",
+                                    value=session_mgr.get_value("q2_pitch", 0),
+                                )
+                                q2_format = gr.Radio(
+                                    label="รูปแบบไฟล์ คิวที่ 2 (Format #2)",
+                                    choices=["wav", "flac", "mp3", "m4a"],
+                                    value=session_mgr.get_value("q2_format", "wav"),
+                                    interactive=True,
+                                )
+
+                        gr.HTML("<hr class='delta-queue-divider' />")
+
+                        # --- คิวที่ 3 (ลำดับที่ 3) ---
+                        with gr.Group():
+                            gr.HTML("<div class='delta-queue-badge'><b>🥉 คิวที่ 3 (Queue #3 — เรนเดอร์ลำดับที่ 3 หลังจบคิวที่ 2)</b></div>")
+                            with gr.Row():
+                                q3_enabled = gr.Checkbox(
+                                    label="เปิดใช้งานคิวที่ 3 (Enable Queue #3)",
+                                    value=session_mgr.get_value("q3_enabled", False),
+                                    interactive=True,
+                                )
+                                q3_model = gr.Dropdown(
+                                    label="3. เลือกโมเดลล่วงหน้า คิวที่ 3 (Queue #3 Model .pth)",
+                                    choices=names,
+                                    value=session_mgr.get_value("q3_model", None),
+                                    interactive=True,
+                                )
+                                q3_index = gr.Dropdown(
+                                    label="ดัชนีคิวที่ 3 อัตโนมัติ (Queue #3 Index — assets/indices/)",
+                                    choices=index_paths,
+                                    interactive=True,
+                                )
+                            with gr.Row():
+                                q3_dir_input = gr.Textbox(
+                                    label="โฟลเดอร์ต้นฉบับ คิวที่ 3 (Queue #3 Source Dir — รองรับ oto.ini)",
+                                    value=session_mgr.get_value("q3_dir_input", ""),
+                                    placeholder=os.path.join(now_dir, "dataset_q3"),
+                                )
+                                q3_opt_input = gr.Textbox(
+                                    label="โฟลเดอร์ส่งออก คิวที่ 3 (Queue #3 Output Dir + oto.ini)",
+                                    value=session_mgr.get_value("q3_opt_input", os.path.join(now_dir, "opt_rvc_q3")),
+                                )
+                            with gr.Row():
+                                q3_pitch = gr.Number(
+                                    label="ปรับระดับเสียง คิวที่ 3 (Pitch #3)",
+                                    value=session_mgr.get_value("q3_pitch", 0),
+                                )
+                                q3_format = gr.Radio(
+                                    label="รูปแบบไฟล์ คิวที่ 3 (Format #3)",
+                                    choices=["wav", "flac", "mp3", "m4a"],
+                                    value=session_mgr.get_value("q3_format", "wav"),
+                                    interactive=True,
+                                )
+
+                        gr.HTML("<hr class='delta-queue-divider' />")
+
+                        # --- การตั้งค่าร่วมของระบบเรนเดอร์แบบหมู่ ---
+                        with gr.Accordion("⚙️ พารามิเตอร์ร่วมสำหรับการเรนเดอร์แบบหมู่ทั้ง 3 คิว (Shared Batch Parameters)", open=True):
+                            with gr.Row():
+                                with gr.Column():
+                                    file_index3 = gr.Textbox(
+                                        label="เส้นทางไฟล์ดัชนีระบุเองสำหรับคิวที่ 1 (Optional Custom Index Path)",
+                                        value=session_mgr.get_value("file_index3", ""),
+                                        interactive=True,
+                                    )
+                                    f0method1 = gr.Radio(
+                                        label="อัลกอริทึมวิเคราะห์ระดับเสียง (Pitch Extraction Algorithm)",
+                                        choices=(
+                                            ["pm", "harvest", "crepe", "rmvpe"]
+                                            if config.dml is False
+                                            else ["pm", "harvest", "rmvpe"]
+                                        ),
+                                        value=session_mgr.get_value("f0method1", "rmvpe"),
+                                        interactive=True,
+                                    )
+                                with gr.Column():
+                                    resample_sr1 = gr.Slider(
+                                        minimum=0,
+                                        maximum=48000,
+                                        step=1,
+                                        label="ปรับอัตราสุ่มตัวอย่างซ้ำ (Resampling Rate)",
+                                        value=session_mgr.get_value("resample_sr1", 0),
+                                        interactive=True,
+                                    )
+                                    rms_mix_rate1 = gr.Slider(
+                                        minimum=0,
+                                        maximum=1,
+                                        label="ความเข้มข้นของการผสานระดับเสียง (Volume Envelope Mix Rate)",
+                                        value=session_mgr.get_value("rms_mix_rate1", 0.25),
+                                        interactive=True,
+                                    )
+                                    protect1 = gr.Slider(
+                                        minimum=0,
+                                        maximum=0.5,
+                                        step=0.01,
+                                        label="การปกป้องพยัญชนะและเสียงหายใจ (Breath Protection)",
+                                        value=session_mgr.get_value("protect1", 0.45),
+                                        interactive=True,
+                                    )
+                                    filter_radius1 = gr.Slider(
+                                        minimum=0,
+                                        maximum=7,
+                                        step=1,
+                                        label="รัศมีตัวกรองเสียงรบกวน (Median Filter Radius)",
+                                        value=session_mgr.get_value("filter_radius1", 1),
+                                        interactive=True,
+                                    )
+                                    index_rate2 = gr.Slider(
+                                        minimum=0,
+                                        maximum=1,
+                                        label="สัดส่วนการใช้อิทธิพลดัชนี (Index Influence Ratio)",
+                                        value=session_mgr.get_value("index_rate2", 0.75),
+                                        interactive=True,
+                                    )
 
                         with gr.Row():
                             but1 = gr.Button(
-                                "▶️ เริ่มประมวลผลแบบชุด (Start Batch Render)", variant="primary"
+                                "▶️ เริ่มเรนเดอร์ตามลำดับคิว 1 → 2 → 3 (Start Ordered Batch Queue)", variant="primary"
                             )
                             but1_bg = gr.Button(
-                                "🛡️ รันแบบพื้นหลัง (Background — ปิดหน้าเว็บได้)", variant="primary"
+                                "🛡️ รันคิว 1 → 2 → 3 แบบพื้นหลัง (Background — ปิดหน้าเว็บได้)", variant="primary"
                             )
                             but1_reconnect = gr.Button("🔄 ดึงสถานะงานพื้นหลังล่าสุด")
-                            cancel_btn = gr.Button("🛑 ยกเลิกคำสั่ง (Cancel Render)", variant="stop")
+                            cancel_btn = gr.Button("🛑 ยกเลิกคิวทั้งหมด (Cancel All Queues)", variant="stop")
                         vc_output3 = gr.Textbox(
-                            label="สถานะคิวการเรนเดอร์แบบชุดและการยกเลิกคิว (Batch Render Queue & Cancel Status)",
+                            label="สถานะคิวการเรนเดอร์แบบหมู่ทั้ง 3 คิวและการส่งออก oto.ini (3-Queue Batch & oto.ini Status)",
                             value=job_mgr.get_status_text("batch_render"),
-                            lines=10,
+                            lines=12,
                             elem_classes=["delta-console-box"],
                         )
 
+                        q1_model.change(_auto_index_for_queue_model, [q1_model], [file_index4], queue=False)
+                        q2_model.change(_auto_index_for_queue_model, [q2_model], [q2_index], queue=False)
+                        q3_model.change(_auto_index_for_queue_model, [q3_model], [q3_index], queue=False)
+
                         render_event = but1.click(
-                            batch_render_tracker,
+                            run_batch_queue_3slots,
                             [
                                 sid0,
                                 spk_item,
-                                dir_input,
-                                opt_input,
-                                inputs,
-                                vc_transform1,
-                                f0method1,
-                                file_index3,
-                                file_index4,
-                                index_rate2,
-                                filter_radius1,
-                                resample_sr1,
-                                rms_mix_rate1,
-                                protect1,
-                                format1,
+                                q1_enabled, q1_model, dir_input, opt_input, vc_transform1, file_index4, format1, inputs,
+                                q2_enabled, q2_model, q2_dir_input, q2_opt_input, q2_pitch, q2_index, q2_format,
+                                q3_enabled, q3_model, q3_dir_input, q3_opt_input, q3_pitch, q3_index, q3_format,
+                                f0method1, file_index3, index_rate2, filter_radius1, resample_sr1, rms_mix_rate1, protect1,
                             ],
                             [vc_output3],
                             api_name="infer_convert_batch",
                         )
                         but1_bg.click(
-                            start_batch_render_background,
+                            start_batch_queue_background,
                             [
                                 sid0,
                                 spk_item,
-                                dir_input,
-                                opt_input,
-                                vc_transform1,
-                                f0method1,
-                                file_index3,
-                                file_index4,
-                                index_rate2,
-                                filter_radius1,
-                                resample_sr1,
-                                rms_mix_rate1,
-                                protect1,
-                                format1,
+                                q1_enabled, q1_model, dir_input, opt_input, vc_transform1, file_index4, format1,
+                                q2_enabled, q2_model, q2_dir_input, q2_opt_input, q2_pitch, q2_index, q2_format,
+                                q3_enabled, q3_model, q3_dir_input, q3_opt_input, q3_pitch, q3_index, q3_format,
+                                f0method1, file_index3, index_rate2, filter_radius1, resample_sr1, rms_mix_rate1, protect1,
                             ],
                             [vc_output3],
                         )
@@ -2018,7 +2591,7 @@ def build_ui(hub=None):
                 refresh_button.click(
                     fn=change_choices,
                     inputs=[],
-                    outputs=[sid0, file_index2, file_index4],
+                    outputs=[sid0, file_index2, q1_model, file_index4, q2_model, q2_index, q3_model, q3_index],
                     api_name="infer_refresh",
                     queue=False,
                 )
@@ -2322,7 +2895,14 @@ def build_ui(hub=None):
                             label="บันทึกไฟล์น้ำหนักเป็นระยะ? (Save weights periodically?)", choices=["Yes", "No"], value="Yes", interactive=True
                         )
 
-                    default_g, default_d = get_pretrained_models("_v2", "f0", "40k")
+                    _init_ver = session_mgr.get_value("version19", "v2")
+                    _init_f0 = session_mgr.get_value("if_f0_3", True)
+                    _init_sr = session_mgr.get_value("sr2", "40k")
+                    default_g, default_d = get_pretrained_models(
+                        "_v2" if _init_ver == "v2" else "",
+                        "f0" if _init_f0 else "",
+                        _init_sr,
+                    )
                     with gr.Row():
                         pretrained_G14 = gr.Textbox(
                             label="โมเดลพื้นฐาน G (Pretrained G)", value=default_g, interactive=True
@@ -2343,10 +2923,23 @@ def build_ui(hub=None):
                         )
 
                         but3 = gr.Button("🚀 เริ่มฝึกสอนโมเดล (Train Model)", variant="primary")
+                        but_stop_train = gr.Button("🛑 หยุดและบันทึกโมเดล (Stop & Save)", variant="stop")
                         but4 = gr.Button("📈 ฝึกสอนดัชนีคุณลักษณะ (Train Feature Index)", variant="primary")
                         but5 = gr.Button("⚡ ฝึกสอนอัตโนมัติแบบครบวงจร (One-Click Training)", variant="primary")
                         info3 = gr.Textbox(label="สถานะการเทรนโมเดลเต็มระบบ (Full-System Training Console)", value="", lines=10, max_lines=16, elem_classes=["delta-console-box"])
 
+                        _all_choice_outputs = [sid0, file_index2, q1_model, file_index4, q2_model, q2_index, q3_model, q3_index]
+                        but_stop_train.click(
+                            fn=stop_active_training,
+                            inputs=[],
+                            outputs=[info3],
+                            queue=False,
+                        ).then(
+                            fn=change_choices,
+                            inputs=[],
+                            outputs=_all_choice_outputs,
+                            queue=False,
+                        )
                         but3.click(
                             click_train,
                             [
@@ -2367,8 +2960,18 @@ def build_ui(hub=None):
                             ],
                             info3,
                             api_name="train_start",
+                        ).then(
+                            fn=change_choices,
+                            inputs=[],
+                            outputs=_all_choice_outputs,
+                            queue=False,
                         )
-                        but4.click(train_index, [exp_dir1, version19], info3, api_name="train_index")
+                        but4.click(train_index, [exp_dir1, version19], info3, api_name="train_index").then(
+                            fn=change_choices,
+                            inputs=[],
+                            outputs=_all_choice_outputs,
+                            queue=False,
+                        )
                         but5.click(
                             train1key,
                             [
@@ -2393,6 +2996,11 @@ def build_ui(hub=None):
                             ],
                             info3,
                             api_name="train_start_all",
+                        ).then(
+                            fn=change_choices,
+                            inputs=[],
+                            outputs=_all_choice_outputs,
+                            queue=False,
                         )
                         btn_tr_case_std.click(
                             lambda: ("KochujangAI_v3", "40k", True, "v2", 40, 200, 6, "📋 โหลดเคส A (มาตรฐาน 40k/v2/Batch=6/200 รอบ) เรียบร้อยครับ"),
@@ -2522,8 +3130,13 @@ def build_ui(hub=None):
                 _ui_staff_banner(),
                 job_mgr.list_active_jobs_summary(),
                 session_mgr.get_value("input_audio0", ""),
+                session_mgr.get_value("single_opt_dir0", ""),
                 session_mgr.get_value("dir_input", ""),
                 session_mgr.get_value("opt_input", os.path.join(now_dir, "opt_rvc")),
+                session_mgr.get_value("q2_dir_input", ""),
+                session_mgr.get_value("q2_opt_input", os.path.join(now_dir, "opt_rvc_q2")),
+                session_mgr.get_value("q3_dir_input", ""),
+                session_mgr.get_value("q3_opt_input", os.path.join(now_dir, "opt_rvc_q3")),
                 job_mgr.get_status_text("batch_render"),
                 session_mgr.get_value("ou_vb_name", "DELTA_OpenUtau_VB"),
                 session_mgr.get_value("ou_source_dir", resolve_vb_source_dir(now_dir)),
@@ -2541,8 +3154,13 @@ def build_ui(hub=None):
                 staff_status_bar,
                 global_job_bar,
                 input_audio0,
+                single_opt_dir0,
                 dir_input,
                 opt_input,
+                q2_dir_input,
+                q2_opt_input,
+                q3_dir_input,
+                q3_opt_input,
                 vc_output3,
                 ou_vb_name,
                 ou_source_dir,
@@ -2574,7 +3192,7 @@ def _launch_standalone_ui():
                 queued_app = app.queue()
 
     target_port = _find_available_port(int(getattr(config, "listen_port", 9378) or 9378))
-    logger.info(f"[INF] Launching RVC WebUI v6.0 (Standalone) on port {target_port}...")
+    logger.info(f"[INF] Launching RVC WebUI v6.1 (Standalone) on port {target_port}...")
 
     if config.iscolab:
         queued_app.launch(share=True)

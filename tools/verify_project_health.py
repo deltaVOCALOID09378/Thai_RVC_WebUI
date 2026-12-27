@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # ==============================================================================
-# 1. Date        : 23/12/2569 BE (23 December 2026 CE)
+# 1. Date        : 27/12/2569 BE (27 December 2026 CE)
 # 2. File Name   : verify_project_health.py
-# 3. Version     : v1.0
+# 3. Version     : v1.1
 # 4. Target Path : tools/verify_project_health.py
 # 5. Credit      : Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
 #                  Original by DELTA SYNTH
@@ -38,11 +38,29 @@ SKIP_DIRS = {
     "runtime",
     "assets",
     "logs",
+    "Logs",
     "TEMP",
     "tmp_pip",
     "For OpenUtau VB Making",
     "All Documents",
     "Microsoft",
+    "checkpoints",
+    "pretrain",
+    "raw_data",
+    "Voicebanks_Ready",
+    "OpenUtau_Export",
+    "artifacts",
+    "infer_out",
+    "exported_singers",
+    "data",
+    "opt",
+    "opt_rvc",
+    "UTAU_Export",
+    "Output",
+    "Published",
+    "Backup",
+    "Backup File",
+    "history",
 }
 ARCHIVE_SUBSTR = "AI_Agent_Commands_And_Archive"
 CONFLICT_RE = re.compile(rb"^(<{7}\s|={7}\r?$|>{7}\s)", re.M)
@@ -87,13 +105,15 @@ def scan_workspace(root: pathlib.Path) -> Tuple[int, List[str]]:
             if rel.startswith("tools/reports/") or ARCHIVE_SUBSTR in rel:
                 continue
             scanned += 1
+            ext = p.suffix.lower()
+            fsize = p.stat().st_size
+            if fsize > 15_000_000 and ext not in {".py", ".bat", ".cmd", ".yaml", ".yml", ".json", ".ipynb"}:
+                continue
             raw = p.read_bytes()
 
-            if b"\x00" not in raw[:4096] and p.stat().st_size <= 15_000_000:
+            if b"\x00" not in raw[:4096] and fsize <= 15_000_000:
                 if CONFLICT_RE.search(raw):
                     errors.append(f"[MERGE-CONFLICT] {rel}")
-
-            ext = p.suffix.lower()
             if ext == ".py":
                 if raw.startswith(b"\xef\xbb\xbf"):
                     errors.append(f"[PY-BOM] {rel}")

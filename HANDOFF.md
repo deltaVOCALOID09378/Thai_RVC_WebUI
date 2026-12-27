@@ -79,3 +79,22 @@
   - **`Program.py` (v6.0)**: โมดูลหน้าเว็บ UI (`build_ui(hub)`) รองรับการแก้ไขกลางคันและ **Live Hot-Reload** โดยไม่ต้องรีสตาร์ทเซิร์ฟเวอร์
   - **`Start-The-Program.bat` (v3.2)** & **`Update_From_Drive.bat` (v1.8.0)**: อัปเดตเรียบร้อยและซิงก์ขึ้น Google Drive แล้ว
   - ประวัติการทำงาน: `history/27-12-2026_19-30.น.md`
+
+## สถานะส่งต่องาน — 27-12-2026 เวลา 23:28 น.
+- **งานที่เสร็จในรอบนี้:**
+  1. **หลอมโค้ดและอัปเดต Submodule `DiffSinger` ขึ้น `https://github.com/deltaVOCALOID09378/Thai-Fix-DiffSinger.git` (`bede28c..af8dff3`):**
+     - ล้างไฟล์ `desktop.ini` ที่ค้างใน `DiffSinger/.git/`, กู้คืน `AutoDsDict.py` & `data/.gitkeep` จาก Remote, รักษาโค้ดใหม่กว่าทั้ง 21 ไฟล์ฝั่งโลคอล, เพิ่มกฎ `.gitignore` กรองไฟล์ไบนารี/แคชขนาดใหญ่ (>2GB), ล้างไฟล์ซ้ำ `(1)`/`.gdoc`/archive เก่า 70 ไฟล์, ผ่านการตรวจสอบ `294/294` ไฟล์ 0 Error และ Push สำเร็จ
+  2. **ตรวจสอบและแก้ไขบั๊กฝั่ง RVC (`/check-and-fix-all-bug` ครบทั้งระบบ + มาตรฐาน `AGENTS.md §21`):**
+     - `staff.py` (v1.1): แก้ `StaffHub.initialized = True` (ป้องกันโหลด VC/VRAM ซ้ำตอน Hot-Reload), เพิ่ม `SubprocessCoordinator.terminate_all` alias, ปรับ `index_root` เป็น `assets/indices`
+     - `infer/lib/audio.py` (v2.0): ทำ Lazy-load `PyAV` (`_get_av()`) แก้ปัญหาค้างตอนโหลด `Program.py` (>120s ลดเหลือ ~30s รวมโหลด PyTorch+Gradio)
+     - `infer/lib/train/utils.py` (v1.7), `data_utils.py` (v1.5), `process_ckpt.py` (v1.6), `infer/modules/train/preprocess.py` (v3.4), `train.py` (v3.5), `extract_f0_*.py` (v2.7/v2.8), `extract_feature_print.py` (v3.1): แก้บั๊ก `int16` ไม่หาร 32768 ใน `load_wav_to_torch()`, คืนมาตรฐาน float32 WAV + ล้างแคชเก่าก่อน Preprocess ใหม่, ตรวจ `mtime` ทุกขั้นตอนสกัด F0/HuBERT/spec.pt, และเพิ่ม Graceful Save-and-Stop (`.stop_training`)
+     - `infer/modules/vc/utils.py` (v2.0) & `Program.py` (v6.1): บังคับใช้มาตรฐาน `AGENTS.md §21` สร้างและค้นหา `<model_name>.index` เฉพาะใน `assets/indices/` แบบ Atomic Write เสมอ
+  3. **เพิ่มฟีเจอร์ใหม่ตามคำสั่งครบทุกข้อ:**
+     - **รองรับไฟล์ `oto.ini` ในการส่งออกทันทีระหว่างเรนเดอร์:** เพิ่ม `export_oto_companions()` ใน `infer/modules/vc/modules.py` (v2.2) ทำงานอัตโนมัติทั้ง Batch Queue และ Single Render (เมื่อระบุโฟลเดอร์ส่งออก)
+     - **คิวเรนเดอร์แบบหมู่ 3 คิวเรียงลำดับ (`Queue #1 -> #2 -> #3`):** เพิ่มใน `Program.py` (v6.1) คิวบนสุด (#1) เรนเดอร์ก่อนเสมอ มีป้ายหมายเลขคิวชัดเจน เส้นขีดสีแดง-ส้มคั่นระหว่างคิว (`<hr class="delta-queue-divider">`) และเลือกโมเดล (`.pth`) + ดัชนี (`.index`) ล่วงหน้าแยกอิสระได้ครบทุกคิว ทั้งโหมด Live และ Background
+- **สถานะระบบ:** 🟢 พร้อมใช้งาน 100% (`765/765` ไฟล์ทั้งโปรเจกต์ 0 Static Errors, `Program.build_ui()` + `export_oto_companions` + `AGENTS.md §21` + 3-Slot Queue ผ่านทดสอบจริง, `runtime/` 0 การแก้ไข)
+- **จุดที่ผู้รับช่วงต่อต้องระวัง:**
+  - ห้ามแก้ไขไฟล์ใน `runtime/` โดยเด็ดขาด (`R-AGT-01`)
+  - ไฟล์ `.index` ทุกไฟล์ต้องอยู่ใน `assets/indices/<model_name>.index` เท่านั้น (`AGENTS.md §21`)
+  - หากหน้าเว็บกำลังเปิดค้างอยู่ สามารถกดปุ่ม **⚡ รีโหลดหน้า UI ทันที (Hot-Reload)** หรือรีสตาร์ท `Start-The-Program.bat` เพื่อใช้งาน `Program.py` v6.1 + `staff.py` v1.1 ทันที
+- **บันทึกอ้างอิง:** `history/27-12-2026_23-28.น.md`

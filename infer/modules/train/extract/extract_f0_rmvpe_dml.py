@@ -3,11 +3,11 @@
 # File: extract_f0_rmvpe_dml.py
 # Path: infer\modules\train\extract\extract_f0_rmvpe_dml.py
 # Description: RVC WebUI Core Module / โมดูลหลัก RVC WebUI
-# Version: 2.6
-# Made And Checked By DELTA SYNTH & Gemini AI
+# Version: 2.7
+# Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
 # Original by RVC-Project
 # ==============================================================================
-# Date: 18/12/2569 BE (18 December 2026 CE)
+# Date: 27/12/2569 BE (27 December 2026 CE)
 # Changes:
 #   - v2.4: DirectML RMVPE F0 extraction with CPU fallback.
 #   - v2.5: Remove unused parselmouth/pyworld imports, add warnings suppression,
@@ -17,6 +17,8 @@
 #           (prevent orphan root log file and handle leak), wrap RMVPE inference
 #           in torch.no_grad() with periodic gc.collect(), empty-array/np.clip
 #           guard in coarse_f0, empty target_dir guard, and rmvpe_root env support.
+#   - v2.7: Re-extract RMVPE DirectML F0 automatically whenever source 16k WAV is
+#           newer than cached .npy and add Windows PermissionError retry in _atomic_save_npy.
 
 import gc
 import logging
@@ -24,6 +26,7 @@ import os
 import signal
 import sys
 import tempfile
+import time
 import traceback
 import warnings
 
@@ -107,7 +110,18 @@ def _atomic_save_npy(target_base_or_npy: str, array: np.ndarray) -> None:
     os.close(fd)
     try:
         np.save(tmp_path, array, allow_pickle=False)
-        os.replace(tmp_path, target_path)
+        last_err = None
+        for attempt in range(6):
+            try:
+                os.replace(tmp_path, target_path)
+                last_err = None
+                break
+            except PermissionError as exc:
+                last_err = exc
+                if attempt < 5:
+                    time.sleep(0.1 * (attempt + 1))
+        if last_err is not None:
+            raise last_err
     except Exception:
         if os.path.exists(tmp_path):
             try:
@@ -226,11 +240,14 @@ class FeatureInput(object):
                     printt(f"f0ing,now-{idx},all-{len(paths)},-{inp_path}")
                 p1_npy = f"{opt_path1}.npy"
                 p2_npy = f"{opt_path2}.npy"
+                src_mtime = os.path.getmtime(inp_path)
                 if (
                     os.path.isfile(p1_npy)
                     and os.path.getsize(p1_npy) > 128
+                    and os.path.getmtime(p1_npy) >= src_mtime
                     and os.path.isfile(p2_npy)
                     and os.path.getsize(p2_npy) > 128
+                    and os.path.getmtime(p2_npy) >= src_mtime
                 ):
                     skipped += 1
                     continue

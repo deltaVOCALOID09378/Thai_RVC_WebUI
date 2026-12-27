@@ -2,7 +2,7 @@
 # ==============================================================================
 # 1. Date     : 27/12/2569 BE (27 December 2026 CE)
 # 2. File     : staff.py
-# 3. Version  : 1.0
+# 3. Version  : 1.1
 # 4. Credits  : Made And Checked By DELTA SYNTH [Patiphat Wongyai] & All Code Agentic AI Engine
 #               Original by DELTA SYNTH Architecture
 # 5. Location : staff.py (Project Root Directory)
@@ -10,6 +10,9 @@
 #    - [v1.0] Initial Backend Server, Live Status Hub, Central Tool Coordinator,
 #             DiffSinger AI Parallel Companion Controller (Port 20320), and
 #             Zero-Downtime Hot-Reload ASGI Host for Program.py (Port 9378).
+#    - [v1.1] Set StaffHub.initialized flag so Program.py attaches without duplicating VC/VRAM,
+#             add SubprocessCoordinator.terminate_all alias to prevent cancel AttributeError,
+#             and align default index_root to assets/indices per AGENTS.md §21.
 # ==============================================================================
 
 import argparse
@@ -198,6 +201,10 @@ class SubprocessCoordinator:
             except OSError:
                 pass
 
+    def terminate_all(self) -> None:
+        """Alias ของ cleanup_all() เพื่อความเข้ากันได้กับ Program.py"""
+        self.cleanup_all()
+
 
 class StaffHub:
     """
@@ -228,6 +235,7 @@ class StaffHub:
         self._events: deque = deque(maxlen=120)
 
         # Core persistent managers & services (populated on init_services)
+        self.initialized: bool = False
         self.subproc_mgr = SubprocessCoordinator()
         self.config: Any = None
         self.vc: Any = None
@@ -270,11 +278,11 @@ class StaffHub:
                 return
 
         default_weight_root = os.path.join(self.root_dir, "assets", "weights")
-        default_index_root = os.path.join(self.root_dir, "logs")
+        default_index_root = os.path.join(self.root_dir, "assets", "indices")
         default_uvr5_root = os.path.join(self.root_dir, "assets", "uvr5_weights")
         default_rmvpe_root = os.path.join(self.root_dir, "assets", "rmvpe")
         os.environ.setdefault("weight_root", default_weight_root)
-        os.environ.setdefault("index_root", default_index_root)
+        os.environ["index_root"] = default_index_root
         os.environ.setdefault("weight_uvr5_root", default_uvr5_root)
         os.environ.setdefault("rmvpe_root", default_rmvpe_root)
 
@@ -308,6 +316,7 @@ class StaffHub:
             self.tools["session_mgr"] = self.session_mgr
             self.tools["job_mgr"] = self.job_mgr
             self.tools["subproc_mgr"] = self.subproc_mgr
+            self.initialized = True
 
         # Register optional tool modules lazily
         self._register_tool_module("uvr5", "infer.modules.uvr5.modules")
