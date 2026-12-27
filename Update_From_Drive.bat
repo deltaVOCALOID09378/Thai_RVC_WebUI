@@ -2,7 +2,7 @@
 REM ==============================================================================
 REM 1. Date     : 20/12/2569 BE (20 December 2026 CE)
 REM 2. File     : Update_From_Drive.bat
-REM 3. Version  : 1.7.2 (DELTA SYNTH Drive-to-Local In-Place Code Updater)
+REM 3. Version  : 1.8.0 (DELTA SYNTH Drive-to-Local In-Place Code Updater)
 REM 4. Credits  : Made And Checked By DELTA SYNTH [Patiphat Wongyai] & All Agentic AI
 REM 5. Location : Update_From_Drive.bat (Project Root Directory)
 REM 6. Changes  :
@@ -16,7 +16,7 @@ REM    - v1.2.0: Migrate MANIFEST IDs to active Google Drive 'My Computer (2)\Th
 REM              sync folder (1c3StSmfY_fbU221t3DlgvVAbfDiaCDIg) for all 17 synced modules.
 REM    - v1.6.0: Add About-Project.md (v6.9), SPARK_THAI_RVC_BLUEPRINT.md (v3.4.0),
 REM              and .gitignore (v2.7.0) to MANIFEST and update tools/ IDs to My Computer (2).
-REM    - v1.7.2: Update Start-The-Program.bat (v3.1) and Install-File.bat (v2.5) IDs,
+REM    - v1.8.0: Update Start-The-Program.bat (v3.1) and Install-File.bat (v2.5) IDs,
 REM              and add requirements.txt (v2.5), DiffSinger/requirements.txt (v2.1),
 REM              requirements_core.txt (v1.2), and requirements-amd.txt (v1.9) to MANIFEST.
 REM ==============================================================================
@@ -28,11 +28,11 @@ set "PROJECT_ROOT=%~dp0"
 if "%PROJECT_ROOT:~-1%"=="\" set "PROJECT_ROOT=%PROJECT_ROOT:~0,-1%"
 cd /d "%PROJECT_ROOT%"
 
-title DELTA SYNTH - Google Drive In-Place Updater v1.7.2
+title DELTA SYNTH - Google Drive In-Place Updater v1.8.0
 
 if not exist "%PROJECT_ROOT%\logs" mkdir "%PROJECT_ROOT%\logs" >nul 2>&1
 set "LOG_FILE=%PROJECT_ROOT%\logs\Update_From_Drive.log"
->>"%LOG_FILE%" echo [START] %date% %time% - Running Update_From_Drive.bat (v1.7.2)
+>>"%LOG_FILE%" echo [START] %date% %time% - Running Update_From_Drive.bat (v1.8.0)
 
 set "PYTHONHOME="
 set "PYTHONPATH="
@@ -56,7 +56,7 @@ if not exist "%PYTHON_EXE%" (
 )
 
 echo ==============================================================================
-echo   DELTA SYNTH - Google Drive In-Place Code Updater [v1.7.2]
+echo   DELTA SYNTH - Google Drive In-Place Code Updater [v1.8.0]
 echo   Target Root  : "%PROJECT_ROOT%"
 echo   Runtime      : "%PYTHON_EXE%"
 echo ==============================================================================
@@ -69,9 +69,10 @@ set "TMP_PY=%TEMP%\delta_drive_updater_%RANDOM%.py"
     echo.
     echo ROOT = sys.argv[1]
     echo MANIFEST = [
-    echo     ^("Program.py", "1H9FynCQJT7XJki-SBk-xbI5X8xZihyJs", "py"^),
+    echo     ^("staff.py", "1lLs36JFLa56jS4HUJu8b5lkOKnKwRatu", "py"^),
+    echo     ^("Program.py", "1NFVdDC8q3enOBPTZeSF2QmhQLwYdVbo_", "py"^),
     echo     ^("utils.py", "1ak7AvTcozkKhgx664zOc5CkZPWfyYqoc", "py"^),
-    echo     ^("Start-The-Program.bat", "1hezhFbu3XSHYXDFDqKSbBfdfbsP-eicK", "bat"^),
+    echo     ^("Start-The-Program.bat", "1ceu4cnk5KFx48jM1et7Sn2fX4S7LhLHv", "bat"^),
     echo     ^("go-web-dml.bat", "1Ar5LkaYo2VlN2-w_m9Dwmf_5_WxLd8ur", "bat"^),
     echo     ^("Install-File.bat", "1XJPFWIteFzAdIGPBjEWGYzzcjPXwnBsY", "bat"^),
     echo     ^("requirements.txt", "1SsvfCVYBgQEgKDxqzRpEvM0WJOcLhGW-", "txt"^),

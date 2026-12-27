@@ -1,0 +1,65 @@
+# ==============================================================================
+# 1. Date     : 23/12/2569 BE (23 December 2026 CE)
+# 2. File     : requirements.txt
+# 3. Version  : 2.2 (Python 3.10-3.12 Zero-Conflict, Pre-built Wheels Only)
+# 4. Credits  : Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
+#               Original by DELTA SYNTH & Thai-Fix-DiffSinger Project
+# 5. Location : DiffSinger/requirements.txt
+# 6. Changes  :
+#    - [v2.0] Removed invalid PyPI entry 'aria2', unpinned legacy numba/numpy/
+#             llvmlite/pyworld for Python 3.12 compatibility, added onnx/onnxscript.
+#    - [v2.1] Replaced pyworld with pyworld-prebuilt>=0.3.4 (fixes MSVC build error),
+#             upgraded setuptools>=77.0.3,<81 and PyYAML>=6.0.1,<7.0, pinned
+#             numpy==1.26.4 & ml_dtypes<0.6 to prevent NumPy 2.x breakage, and
+#             kept ezlocalizr commented (handled by built-in YAML fallback).
+# ==============================================================================
+setuptools>=77.0.3,<81
+backports.tarfile>=1.2.0
+PyYAML>=6.0.1,<7.0
+numpy==1.26.4
+ml_dtypes>=0.5.4,<0.6.0
+scipy>=1.11.0,<2.0.0
+librosa>=0.10.0,<0.11.0
+numba>=0.59.0
+llvmlite>=0.42.0
+resampy>=0.4.2
+soundfile>=0.12.1
+pydub>=0.25.1
+audioread
+ffmpeg-python>=0.2.0
+av>=12.0.0,<16
+praat-parselmouth>=0.4.3
+pyworld-prebuilt>=0.3.4
+torchcrepe>=0.0.20
+torchfcpe>=0.0.4
+h5py>=3.10.0
+einops>=0.7.0
+lightning>=2.2.0,<2.5.0
+torchmetrics>=1.2.0
+tensorboard>=2.15.0
+tensorboardX
+matplotlib>=3.7.0
+matplotlib-inline>=0.1.3
+Pillow>=9.1.1
+scikit-learn>=1.3.0
+joblib>=1.1.0
+tqdm>=4.66.0
+colorama>=0.4.5
+tabulate>=0.8.10
+json5
+Markdown
+Jinja2>=3.1.2
+requests
+httpx>=0.27.0,<0.28.0
+h11>=0.16.0
+python-dotenv>=1.0.0
+click
+onnx>=1.16.0
+onnxscript>=0.1.0
+onnxruntime>=1.18.0
+customtkinter>=5.2.0
+CTkToolTip>=0.8
+CTkListbox>=1.4
+CTkMessagebox>=2.5
+# ezlocalizr (handled by built-in YAML fallback in difftrainer.py; not on PyPI)
+plyer

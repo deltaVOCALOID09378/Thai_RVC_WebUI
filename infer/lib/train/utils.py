@@ -3,20 +3,17 @@
 # File: utils.py
 # Path: infer\lib\train\utils.py
 # Description: RVC WebUI Core Module / โมดูลหลัก RVC WebUI
-# Version: 1.7
+# Version: 1.6
 # Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
 # [ Original by "RVC-Project" ]
 # ==============================================================================
-# Date: 22/12/2569 BE (22 December 2026 CE)
+# Date: 18/12/2569 BE (18 December 2026 CE)
 # Changes:
 #   - v1.6: Remove top-level logging.basicConfig(DEBUG) spam, eliminate bare excepts,
 #           add atomic checkpoint saving, fix latest_checkpoint_path digit sorting
 #           (basename only) and empty-list guard, handle UTF-8 BOM/blank lines in
 #           load_filepaths_and_text, fix mutable default args in summarize, and
 #           close file handles cleanly in check_git_hash.
-#   - v1.7: Normalize integer PCM WAVs (int16/int32/uint8) to [-1.0, 1.0] in
-#           load_wav_to_torch() to match original RVC float32 scale and prevent
-#           32,768x amplitude/mel explosion during training.
 
 import argparse
 import glob
@@ -253,21 +250,8 @@ def plot_alignment_to_numpy(alignment, info=None):
 
 
 def load_wav_to_torch(full_path):
-    """โหลดไฟล์ WAV และปรับสเกล PCM จำนวนเต็ม (int16/int32/uint8) ให้อยู่ในช่วง [-1.0, 1.0] ตามมาตรฐาน RVC ต้นฉบับ"""
     sampling_rate, data = read(full_path)
-    if data.ndim > 1:
-        data = data.mean(axis=1)
-    if data.dtype == np.int16:
-        audio = data.astype(np.float32) / 32768.0
-    elif data.dtype == np.int32:
-        audio = data.astype(np.float32) / 2147483648.0
-    elif data.dtype == np.uint8:
-        audio = (data.astype(np.float32) - 128.0) / 128.0
-    else:
-        audio = data.astype(np.float32)
-        if audio.size > 0 and float(np.max(np.abs(audio))) > 10.0:
-            audio = audio / 32768.0
-    return torch.FloatTensor(audio), sampling_rate
+    return torch.FloatTensor(data.astype(np.float32)), sampling_rate
 
 
 def load_filepaths_and_text(filename, split="|"):

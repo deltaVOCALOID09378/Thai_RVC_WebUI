@@ -166,13 +166,11 @@ def download_and_extract_zip(url: str, extract_root: Path, label: str) -> bool:
 
 
 def sync_diffsinger_rmvpe() -> None:
-    src = ROOT / "assets/rmvpe/rmvpe.pt"
-    dst = ROOT / "DiffSinger/checkpoints/rmvpe/model.pt"
-    if src.is_file() and src.stat().st_size > 0:
-        if not dst.is_file() or dst.stat().st_size != src.stat().st_size:
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dst)
-            print("    🔗 คัดลอก rmvpe.pt -> DiffSinger/checkpoints/rmvpe/model.pt เรียบร้อย")
+    """Verify unified RMVPE hub at assets/rmvpe/ (zero duplicate copy in DiffSinger)."""
+    pt_file = ROOT / "assets/rmvpe/rmvpe.pt"
+    onnx_file = ROOT / "assets/rmvpe/rmvpe.onnx"
+    if pt_file.is_file() and onnx_file.is_file():
+        print("    ✅ ตรวจสอบศูนย์กลาง RMVPE รวมระบบ (assets/rmvpe/rmvpe.pt & rmvpe.onnx) พร้อมใช้งาน")
 
 
 def run_check() -> int:
@@ -194,7 +192,8 @@ def run_check() -> int:
 
     print("\n--- DiffSinger Checkpoints / Pretrained ---")
     ds_checks = [
-        ("DiffSinger/checkpoints/rmvpe/model.pt", "RMVPE สำหรับ DiffSinger"),
+        ("assets/rmvpe/rmvpe.pt", "RMVPE PyTorch กลางทั้งระบบ (RVC + DiffSinger)"),
+        ("assets/rmvpe/rmvpe.onnx", "RMVPE ONNX กลางทั้งระบบ (RVC + DiffSinger)"),
         ("DiffSinger/checkpoints/pc_nsf_hifigan_44.1k_hop512_128bin_2025.02", "NSF-HiFiGAN 44.1k Vocoder"),
         ("DiffSinger/checkpoints/SOME", "SOME MIDI Extractor"),
         ("DiffSinger/checkpoints/pretrain", "DiffSinger Pretrain (Custom/Thai)"),

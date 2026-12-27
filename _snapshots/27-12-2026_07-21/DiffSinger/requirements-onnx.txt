@@ -1,0 +1,11 @@
+# ==============================================================================
+# 1. Date      : 10/11/2569 BE (10 November 2026 CE)
+# 2. File      : requirements-onnx.txt
+# 3. Version   : 2.0 (DiffSinger ONNX Export Requirements)
+# 4. Credits   : Made And Checked By DELTA SYNTH & Gemini AI
+# 5. Location  : requirements-onnx.txt
+# ==============================================================================
+-r requirements.txt
+onnx>=1.14.0
+onnxruntime>=1.15.0
+onnxsim>=0.4.33

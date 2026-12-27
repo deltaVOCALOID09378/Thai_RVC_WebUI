@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # ==============================================================================
-# 1. Date     : 22/12/2569 BE (22 December 2026 CE)
+# 1. Date     : 27/12/2569 BE (27 December 2026 CE)
 # 2. File     : Program.py
-# 3. Version  : 5.5
+# 3. Version  : 6.0
 # 4. Credits  : Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
 #               Original by RVC-Project
 # 5. Location : Program.py (Project Root Directory)
@@ -17,6 +17,16 @@
 #            added OpenUtau Voicebank Maker tab (\For OpenUtau VB Making\A Voicebank File,
 #            strict Render vs VB folder separation, mandatory oto.ini carry-over), and
 #            configured all-day Gradio queue keep-alive.
+#    - v6.0: Decoupled Web UI & Data I/O from backend server via staff.py (StaffHub):
+#            reuses persistent config/vc/session_mgr/job_mgr/subproc_mgr from staff.get_hub()
+#            so live Hot-Reload of Program.py works mid-session without restarting the server
+#            or losing VRAM models/jobs; wrapped Gradio layout in build_ui(hub=None) with
+#            Staff Backend Control & DiffSinger AI (:20320) Dual-Server companion bar;
+#            guarded launch block under if __name__ == "__main__".
+#    - v5.5: Fixed Windows asyncio _ProactorBasePipeTransport._call_connection_lost
+#            ConnectionResetError [WinError 10054] on Gradio/Uvicorn disconnect via
+#            WindowsSelectorEventLoopPolicy + safe _call_connection_lost teardown guard.
+#    - v5.4: Fixed silent/blank training progress & missing notifications.
 #    - v5.3: Fixed batch_render_tracker & background batch log freeze after 40 files (sliding-window diff),
 #            added auto-load model guard when vc.net_g is None, and fixed _on_select_model false ready banner.
 #    - v5.1: Fixed logging.basicConfig order (force=True), added atexit subprocess
@@ -26,13 +36,10 @@
 #            filtering, and improved _find_available_port bind check.
 #    - v5.2: Guarded optional python-dotenv import with actionable warning and
 #            lightweight built-in .env fallback so missing dotenv never aborts boot.
-#    - v5.5: Prevent duplicate/zombie training subprocesses with active train tracker and Stop Training
-#            button, auto-sync logs/<exp>/config.json on SR/version changes, eliminate duplicate log lines
-#            in preprocess/extract logs while keeping stderr capture, and sync startup Pretrained G/D
-#            defaults with restored session settings.
 # ==============================================================================
 
 import argparse
+import asyncio
 import atexit
 import gc
 import json
@@ -62,6 +69,41 @@ for _stream_name in ("stdout", "stderr"):
             _stream.reconfigure(encoding="utf-8", errors="replace")
         except Exception:
             pass
+
+
+def _install_windows_asyncio_guard() -> None:
+    """ป้องกัน ConnectionResetError [WinError 10054] จาก _ProactorBasePipeTransport บน Windows เมื่อเบราว์เซอร์ตัดการเชื่อมต่อ"""
+    if sys.platform != "win32":
+        return
+    try:
+        if hasattr(asyncio, "WindowsSelectorEventLoopPolicy"):
+            asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+    except Exception:
+        pass
+    try:
+        from asyncio import proactor_events
+
+        _transport_cls = getattr(proactor_events, "_ProactorBasePipeTransport", None)
+        if _transport_cls is not None and not getattr(_transport_cls, "_delta_10054_guarded", False):
+            _orig_call_lost = _transport_cls._call_connection_lost
+
+            def _safe_call_connection_lost(self, exc):
+                try:
+                    return _orig_call_lost(self, exc)
+                except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
+                    return None
+                except OSError as os_err:
+                    if getattr(os_err, "winerror", None) in (10053, 10054, 10038):
+                        return None
+                    raise
+
+            _transport_cls._call_connection_lost = _safe_call_connection_lost
+            _transport_cls._delta_10054_guarded = True
+    except Exception:
+        pass
+
+
+_install_windows_asyncio_guard()
 
 # 1. Environment & Path Setup
 now_dir = os.path.dirname(os.path.abspath(__file__))
@@ -213,31 +255,48 @@ else:
     cpu_threads = max(1, min(4, os.cpu_count() or 2))
     torch.set_num_threads(cpu_threads)
 
+# เชื่อมต่อกับ StaffHub กลาง (staff.py) หากเปิดผ่านระบบเซิร์ฟเวอร์แยก เพื่อให้ Hot-Reload ได้โดยไม่สูญเสียโมเดลและงานพื้นหลัง
+_staff_hub = None
+try:
+    import staff as _staff_mod
+    _staff_hub = _staff_mod.get_hub()
+except Exception:
+    _staff_hub = None
+
 tmp = os.path.join(now_dir, "TEMP")
-shutil.rmtree(tmp, ignore_errors=True)
+if _staff_hub is None:
+    shutil.rmtree(tmp, ignore_errors=True)
 for d in [tmp, DEFAULT_INDEX_ROOT, DEFAULT_WEIGHT_ROOT, DEFAULT_UVR5_ROOT, DEFAULT_RMVPE_ROOT]:
     os.makedirs(d, exist_ok=True)
 os.environ["TEMP"] = tmp
 
-config = Config()
-if cli_args.port is not None:
-    config.listen_port = cli_args.port
-if cli_args.colab:
-    config.iscolab = True
-if cli_args.noparallel:
-    config.noparallel = True
+if _staff_hub is not None and getattr(_staff_hub, "initialized", False):
+    config = _staff_hub.config
+    vc = _staff_hub.vc
+    session_mgr = _staff_hub.session_mgr
+    job_mgr = _staff_hub.job_mgr
+    i18n = _staff_hub.i18n
+    logger.info("[INF] Program.py (v6.0) attached to persistent StaffHub backend (Hot-Reload Safe).")
+else:
+    config = Config()
+    if cli_args.port is not None:
+        config.listen_port = cli_args.port
+    if cli_args.colab:
+        config.iscolab = True
+    if cli_args.noparallel:
+        config.noparallel = True
 
-vc = VC(config)
-session_mgr = SessionBackupManager(now_dir)
-job_mgr = BackgroundJobManager(now_dir)
+    vc = VC(config)
+    session_mgr = SessionBackupManager(now_dir)
+    job_mgr = BackgroundJobManager(now_dir)
 
-if config.dml is True and fairseq is not None:
-    def forward_dml(ctx, x, scale):
-        ctx.scale = scale
-        return x.clone().detach()
-    fairseq.modules.grad_multiply.GradMultiply.forward = forward_dml
+    if config.dml is True and fairseq is not None:
+        def forward_dml(ctx, x, scale):
+            ctx.scale = scale
+            return x.clone().detach()
+        fairseq.modules.grad_multiply.GradMultiply.forward = forward_dml
 
-i18n = I18nAuto()
+    i18n = I18nAuto()
 
 weight_root = os.getenv("weight_root") or DEFAULT_WEIGHT_ROOT
 weight_uvr5_root = os.getenv("weight_uvr5_root") or DEFAULT_UVR5_ROOT
@@ -285,8 +344,11 @@ class SubprocessManager:
                     pass
 
 
-subproc_mgr = SubprocessManager()
-atexit.register(subproc_mgr.terminate_all)
+if _staff_hub is not None and getattr(_staff_hub, "subproc_mgr", None) is not None:
+    subproc_mgr = _staff_hub.subproc_mgr
+else:
+    subproc_mgr = SubprocessManager()
+    atexit.register(subproc_mgr.terminate_all)
 
 
 def scan_rvc_assets():
@@ -797,39 +859,10 @@ def _clean_stem(filename: str) -> str:
     return os.path.splitext(base)[0]
 
 
-_active_train_lock = threading.Lock()
-_active_train_proc = None
-
-
-def stop_active_training() -> str:
-    """หยุดโปรเซสการฝึกสอน RVC ที่กำลังทำงานอยู่ทันที ป้องกันโปรเซสซ้อนทับกัน"""
-    global _active_train_proc
-    with _active_train_lock:
-        proc = _active_train_proc
-        _active_train_proc = None
-    if proc is None or proc.poll() is not None:
-        return "ℹ️ [INF] ขณะนี้ไม่มีโปรเซสฝึกสอน RVC ที่กำลังทำงานอยู่"
-    try:
-        if os.name == "nt":
-            subprocess.run(
-                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
-                capture_output=True,
-                check=False,
-            )
-        else:
-            proc.terminate()
-            sleep(0.2)
-            if proc.poll() is None:
-                proc.kill()
-    except OSError:
-        pass
-    finally:
-        subproc_mgr.unregister(proc)
-    return f"🛑 [STOP] หยุดโปรเซสฝึกสอน RVC (PID={proc.pid}) เรียบร้อยแล้ว"
-
-
-def _run_logged_subprocess(cmd, log_path: str, cwd: str = None, capture_stdout_to_log: bool = True):
-    """เปิดโปรเซสย่อยแบบ unbuffered พร้อมส่งต่อ stdout/stderr ลงไฟล์ Log ทันทีป้องกันหน้าจอนิ่งเงียบ"""
+def _run_logged_subprocess(cmd, log_path: str, cwd: str = None):
+    """เปิดโปรเซสย่อยแบบ unbuffered พร้อมส่งต่อ stdout/stderr ลงไฟล์ Log ทันทีป้องกันหน้าจอนิ่งเงียบ (ประสานงานผ่าน staff.py)"""
+    if _staff_hub is not None and hasattr(_staff_hub, "run_logged_subprocess"):
+        return _staff_hub.run_logged_subprocess(cmd, log_path, cwd=cwd)
     run_cmd = list(cmd)
     if run_cmd and run_cmd[0] == PYTHON_EXE and "-u" not in run_cmd[1:3]:
         run_cmd.insert(1, "-u")
@@ -837,19 +870,12 @@ def _run_logged_subprocess(cmd, log_path: str, cwd: str = None, capture_stdout_t
     env["PYTHONUNBUFFERED"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONUTF8"] = "1"
-    if capture_stdout_to_log:
-        popen_stdout = subprocess.PIPE
-        popen_stderr = subprocess.STDOUT
-    else:
-        popen_stdout = subprocess.DEVNULL
-        popen_stderr = subprocess.PIPE
-
     p = subproc_mgr.register(
         Popen(
             run_cmd,
             cwd=cwd or now_dir,
-            stdout=popen_stdout,
-            stderr=popen_stderr,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
             bufsize=1,
             text=True,
             encoding="utf-8",
@@ -858,22 +884,20 @@ def _run_logged_subprocess(cmd, log_path: str, cwd: str = None, capture_stdout_t
         )
     )
 
-    stream_to_pump = p.stdout if capture_stdout_to_log else p.stderr
-
     def _pump():
         try:
-            if stream_to_pump is None:
+            if p.stdout is None:
                 return
             with open(log_path, "a", encoding="utf-8", errors="replace") as lf:
-                for line in stream_to_pump:
+                for line in p.stdout:
                     lf.write(line)
                     lf.flush()
         except OSError:
             pass
         finally:
-            if stream_to_pump is not None:
+            if p.stdout is not None:
                 try:
-                    stream_to_pump.close()
+                    p.stdout.close()
                 except OSError:
                     pass
 
@@ -936,7 +960,7 @@ def preprocess_dataset(trainset_dir, exp_dir, sr, n_p):
         f"{per:.1f}",
     ]
     PoliteLogger.train_event("TRAIN_START", f"เริ่มเตรียมข้อมูลและคลีนเสียงสตูดิโอ (Preprocess): โปรเจกต์ {exp_dir} | SR={sr} | Threads={n_p}", f"CMD: {cmd}", context="TrainPreprocess")
-    p = _run_logged_subprocess(cmd, log_path, cwd=now_dir, capture_stdout_to_log=False)
+    p = _run_logged_subprocess(cmd, log_path, cwd=now_dir)
     done = [False]
     threading.Thread(target=if_done, args=(done, p), daemon=True).start()
     while not done[0]:
@@ -978,7 +1002,7 @@ def extract_f0_feature(gpus, n_p, f0method, if_f0, exp_dir, version19, gpus_rmvp
                 str(f0method),
             ]
             PoliteLogger.train_event("TRAIN_STAGE", f"เริ่มสกัดระดับเสียง Pitch ({f0method}) สำหรับโปรเจกต์ {exp_dir}", f"CMD: {cmd}", context="TrainExtractF0")
-            p = _run_logged_subprocess(cmd, log_path, cwd=now_dir, capture_stdout_to_log=False)
+            p = _run_logged_subprocess(cmd, log_path, cwd=now_dir)
             f0_procs = [p]
             done = [False]
             threading.Thread(target=if_done, args=(done, p), daemon=True).start()
@@ -998,7 +1022,7 @@ def extract_f0_feature(gpus, n_p, f0method, if_f0, exp_dir, version19, gpus_rmvp
                         str(config.is_half),
                     ]
                     PoliteLogger.train_event("TRAIN_STAGE", f"เริ่มสกัดระดับเสียง RMVPE (GPU) สำหรับ {exp_dir}", f"CMD: {cmd}", context="TrainExtractF0")
-                    ps.append(_run_logged_subprocess(cmd, log_path, cwd=now_dir, capture_stdout_to_log=False))
+                    ps.append(_run_logged_subprocess(cmd, log_path, cwd=now_dir))
                 f0_procs = ps
                 done = [False]
                 threading.Thread(target=if_done_multi, args=(done, ps), daemon=True).start()
@@ -1009,7 +1033,7 @@ def extract_f0_feature(gpus, n_p, f0method, if_f0, exp_dir, version19, gpus_rmvp
                     exp_path,
                 ]
                 PoliteLogger.train_event("TRAIN_STAGE", f"เริ่มสกัดระดับเสียง RMVPE (DirectML) สำหรับ {exp_dir}", f"CMD: {cmd}", context="TrainExtractF0")
-                p = _run_logged_subprocess(cmd, log_path, cwd=now_dir, capture_stdout_to_log=False)
+                p = _run_logged_subprocess(cmd, log_path, cwd=now_dir)
                 f0_procs = [p]
                 done = [False]
                 threading.Thread(target=if_done, args=(done, p), daemon=True).start()
@@ -1038,7 +1062,7 @@ def extract_f0_feature(gpus, n_p, f0method, if_f0, exp_dir, version19, gpus_rmvp
             str(version19),
         ]
         PoliteLogger.train_event("TRAIN_STAGE", f"เริ่มสกัดคุณลักษณะเสียง HuBERT ({version19}) สำหรับโปรเจกต์ {exp_dir}", f"CMD: {cmd}", context="TrainExtractFeature")
-        ps.append(_run_logged_subprocess(cmd, log_path, cwd=now_dir, capture_stdout_to_log=False))
+        ps.append(_run_logged_subprocess(cmd, log_path, cwd=now_dir))
 
     done = [False]
     threading.Thread(target=if_done_multi, args=(done, ps), daemon=True).start()
@@ -1164,23 +1188,10 @@ def click_train(
     config_path = f"v1/{sr2}.json" if version19 == "v1" or sr2 == "40k" else f"v2/{sr2}.json"
     if config_path not in config.json_config:
         config_path = "v2/40k.json" if "v2/40k.json" in config.json_config else next(iter(config.json_config))
-    selected_cfg = config.json_config[config_path]
     config_save_path = os.path.join(exp_dir, "config.json")
-    need_write_cfg = not pathlib.Path(config_save_path).exists()
-    if not need_write_cfg:
-        try:
-            with open(config_save_path, "r", encoding="utf-8") as f:
-                existing_cfg = json.load(f)
-            if (
-                existing_cfg.get("data", {}).get("sampling_rate") != selected_cfg.get("data", {}).get("sampling_rate")
-                or existing_cfg.get("model", {}).get("upsample_rates") != selected_cfg.get("model", {}).get("upsample_rates")
-            ):
-                need_write_cfg = True
-        except (OSError, ValueError, TypeError):
-            need_write_cfg = True
-    if need_write_cfg:
+    if not pathlib.Path(config_save_path).exists():
         with open(config_save_path, "w", encoding="utf-8") as f:
-            json.dump(selected_cfg, f, ensure_ascii=False, indent=4, sort_keys=True)
+            json.dump(config.json_config[config_path], f, ensure_ascii=False, indent=4, sort_keys=True)
             f.write("\n")
 
     cmd = [
@@ -1216,35 +1227,21 @@ def click_train(
         f.write(init_banner + "\n")
     yield init_banner
 
-    # ป้องกันโปรเซสฝึกสอนเดิมค้างและแย่งทรัพยากร/เขียนทับ train.log
-    global _active_train_proc
-    with _active_train_lock:
-        prev_proc = _active_train_proc
-    if prev_proc is not None and prev_proc.poll() is None:
-        stop_active_training()
-        sleep(0.3)
-
     p = _run_logged_subprocess(cmd, log_file, cwd=now_dir)
-    with _active_train_lock:
-        _active_train_proc = p
     done = [False]
     threading.Thread(target=if_done, args=(done, p), daemon=True).start()
 
+    start_ts = os.path.getmtime(log_file) if os.path.exists(log_file) else 0.0
     elapsed_sec = 0
-    try:
-        while not done[0]:
-            sleep(1)
-            elapsed_sec += 1
-            live_text = _tail_log_file(log_file, max_lines=150).strip()
-            if not live_text:
-                live_text = init_banner
-            # แสดงเวลาทำงานปัจจุบันทุกวินาทีเพื่อให้เห็นความคืบหน้าชัดเจนแม้ช่วงกำลังโหลดโมเดล
-            status_footer = f"\n⏱️ [ALIVE] โปรเซสกำลังทำงาน (PID={p.pid} | ผ่านไปแล้ว {elapsed_sec} วินาที)..."
-            yield live_text + status_footer
-    finally:
-        with _active_train_lock:
-            if _active_train_proc is p:
-                _active_train_proc = None
+    while not done[0]:
+        sleep(1)
+        elapsed_sec += 1
+        live_text = _tail_log_file(log_file, max_lines=150).strip()
+        if not live_text:
+            live_text = init_banner
+        # แสดงเวลาทำงานปัจจุบันทุกวินาทีเพื่อให้เห็นความคืบหน้าชัดเจนแม้ช่วงกำลังโหลดโมเดล
+        status_footer = f"\n⏱️ [ALIVE] โปรเซสกำลังทำงาน (PID={p.pid} | ผ่านไปแล้ว {elapsed_sec} วินาที)..."
+        yield live_text + status_footer
 
     # รอให้ pipe thread flush บรรทัดสุดท้ายลง train.log
     sleep(0.3)
@@ -1554,953 +1551,1017 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 }
 """
 
-# 5. RVC WebUI Layout / โครงสร้างหน้าเว็บ Gradio เฉพาะระบบ RVC
-with gr.Blocks(title="DELTA RVC Studio (Thai RVC Master v4.8)", css=custom_theme_css) as app:
-    gr.Markdown("# DELTA RVC Studio (AI Voice Conversion System - v4.8)")
-    gr.Markdown(
-        value="ระบบประมวลผลและฝึกสอนเสียง RVC โดยเฉพาะ พร้อมระบบบันทึก/กู้คืนเซสชันอัตโนมัติ ทำงานพื้นหลังต่อเนื่องแม้ปิดหน้าเว็บ และแท็บจัดเตรียมคลังเสียง OpenUtau <br>This software is open-source under the MIT license. The user holds sole responsibility for all generated and distributed content."
-    )
+# 5. RVC WebUI Builder / ฟังก์ชันสร้างหน้าเว็บ Gradio (รองรับ Hot-Reload กลางคันผ่าน staff.py)
+def build_ui(hub=None):
+    """สร้างและคืนค่า Gradio Blocks UI โดยแยกจากวงจรชีวิตเซิร์ฟเวอร์ (เรียกซ้ำได้ทันทีเมื่อแก้ไข Program.py)"""
+    global _staff_hub, config, vc, session_mgr, job_mgr, i18n, subproc_mgr
+    if hub is not None and getattr(hub, 'initialized', False):
+        _staff_hub = hub
+        config = hub.config
+        vc = hub.vc
+        session_mgr = hub.session_mgr
+        job_mgr = hub.job_mgr
+        i18n = hub.i18n
+        if getattr(hub, 'subproc_mgr', None) is not None:
+            subproc_mgr = hub.subproc_mgr
 
-    with gr.Row():
-        global_job_bar = gr.Textbox(
-            label="🛡️ สถานะงานพื้นหลังทั้งหมด & เซสชันสำรอง (Persistent Background Jobs — ปิดหน้าเว็บได้ งานยังเดินต่อจนจบ)",
-            value=job_mgr.list_active_jobs_summary(),
-            lines=2,
-            interactive=False,
-            elem_classes=["delta-console-box"],
+    # 5. RVC WebUI Layout / โครงสร้างหน้าเว็บ Gradio เฉพาะระบบ RVC
+    with gr.Blocks(title="DELTA RVC Studio v6.0 (Staff Hub + Hot-Reload UI)", css=custom_theme_css) as app:
+        gr.Markdown("# DELTA RVC Studio v6.0 (UI แยกศูนย์ควบคุมหลังบ้าน staff.py + DiffSinger AI คู่ขนาน)")
+        gr.Markdown(
+            value="ระบบประมวลผลและฝึกสอนเสียง RVC โดยเฉพาะ พร้อมระบบบันทึก/กู้คืนเซสชันอัตโนมัติ ทำงานพื้นหลังต่อเนื่องแม้ปิดหน้าเว็บ และแท็บจัดเตรียมคลังเสียง OpenUtau <br>This software is open-source under the MIT license. The user holds sole responsibility for all generated and distributed content."
         )
-        btn_global_refresh = gr.Button("🔄 รีเฟรชสถานะงานทั้งหมด (Reconnect)", scale=0)
-    btn_global_refresh.click(lambda: job_mgr.list_active_jobs_summary(), [], [global_job_bar], queue=False)
 
-    with gr.Tabs():
-        with gr.TabItem("📖 คู่มือสอนใช้งาน & กรณีศึกษา (User Guide & Case Studies)"):
-            gr.Markdown(r"""
-## 📖 คู่มือสอนใช้งาน DELTA RVC Studio v4.8 พร้อมกรณีศึกษาการกรอกค่าที่ถูกต้อง
+        def _ui_staff_banner():
+            active_hub = hub or _staff_hub
+            if active_hub is not None and hasattr(active_hub, "format_status_banner"):
+                return active_hub.format_status_banner()
+            return "ℹ️ โหมด Standalone UI (แนะนำเปิดผ่าน staff.py หรือ Start-The-Program.bat เพื่อใช้งาน Hot-Reload และศูนย์ควบคุมหลังบ้าน)"
 
-ระบบมาพร้อมโมดูล **Studio Vocal Clean** อัตโนมัติ (ตัดเสียงเป่าไมค์ ลมพัด เสียงช๊อต และนอยส์พื้นหลัง พร้อมคงอารมณ์ร้องและลมหายใจ)
+        def _ui_trigger_hot_reload():
+            active_hub = hub or _staff_hub
+            if active_hub is None:
+                return "⚠️ ไม่พบศูนย์ควบคุม staff.py — กรุณาเปิดโปรแกรมผ่าน staff.py หรือ Start-The-Program.bat"
+            res = active_hub.request_ui_reload()
+            if res.get("ok"):
+                return f"✅ รีโหลด Program.py สำเร็จ (v{res.get('reload_count', '?')}) โดยไม่รีสตาร์ทเซิร์ฟเวอร์! กรุณากด Refresh เบราว์เซอร์ (F5) เพื่อแสดงหน้า UI ใหม่"
+            return f"❌ รีโหลดไม่สำเร็จ (เซิร์ฟเวอร์ยังทำงานด้วย UI เดิม): {res.get('error', 'unknown')}"
 
-### 🎤 ขั้นตอนการแปลงเสียงร้อง (Inference Workflow)
-1. **เลือกโมเดลเสียง (`.pth`):** ในแท็บ *การอนุมานโมเดล* เลือกโมเดลเป้าหมาย แล้วเลือกไฟล์ `.index` คู่กัน
-2. **ใส่พาธไฟล์เสียงต้นฉบับ:** เช่น `E:\Thai_RVC_WebUI_v.1.1\dataset\vocal_clean.wav` (แนะนำแยกเสียงร้องด้วยแท็บ UVR5 ก่อน)
-3. **กรอกค่าพารามิเตอร์ตามกรณีศึกษา (หรือกดปุ่มโหลดกรณีศึกษา 1 คลิกด้านล่างแท็บ Inference):**
+        def _ui_start_diffsinger():
+            active_hub = hub or _staff_hub
+            if active_hub is None:
+                return "⚠️ กรุณาเปิดผ่าน staff.py เพื่อควบคุม DiffSinger AI ควบคู่กัน"
+            res = active_hub.start_diffsinger()
+            return f"{'✅' if res.get('ok') else '❌'} {res.get('message', '')} | {active_hub.format_status_banner()}"
 
-| กรณีศึกษาการแปลงเสียง | Pitch | Algorithm | Index Rate | Protect | Filter Radius | RMS Mix | ผลลัพธ์ที่ได้ |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| **เคส 1: เสียงร้องอารมณ์เต็ม (เพศเดียวกัน)** | `0` | `rmvpe` | `0.75` | `0.40` | `3` | `0.25` | เนื้อเสียงสมจริง มีลมหายใจและลูกคอครบ |
-| **เคส 2: นักร้องชาย ➡️ โมเดลหญิง** | `+12` | `rmvpe` | `0.72` | `0.38` | `3` | `0.25` | เสียงหญิงใสเป็นธรรมชาติ ไม่แหลมแตก |
-| **เคส 3: นักร้องหญิง ➡️ โมเดลชาย** | `-12` | `rmvpe` | `0.70` | `0.42` | `3` | `0.30` | เสียงชายทุ้มนุ่ม ไม่บวมไม่พร่า |
-| **เคส 4: เสียงต้นฉบับมีลม/เสียงซ่า** | `0` | `rmvpe` | `0.60` | `0.33` | `5` | `0.20` | ลดเสียงแทรกและลมหายใจแรงเกินไป |
+        def _ui_stop_diffsinger():
+            active_hub = hub or _staff_hub
+            if active_hub is None:
+                return "⚠️ กรุณาเปิดผ่าน staff.py เพื่อควบคุม DiffSinger AI"
+            res = active_hub.stop_diffsinger()
+            return f"{'🛑' if res.get('ok') else '❌'} {res.get('message', '')} | {active_hub.format_status_banner()}"
 
-### 🧩 สถาปัตยกรรมและเนื้อหาการใช้งาน Thai RVC ฉบับสมบูรณ์ (Restored Ecosystem Reference)
-1. **ระบบ Dual-Server & Embedded Runtime:**
-  - **Thai RVC WebUI (`Program.py`):** พอร์ต `9378` (`http://127.0.0.1:9378`) | **DiffSinger WebUI (`DiffSinger/app.py`):** พอร์ต `20320` (`http://127.0.0.1:20320`, DDP `9379`)
-  - ใช้ `runtime\\python.exe` (Python `3.12.10`, ล้าง `PYTHONHOME`/`PYTHONPATH`, `PYTHONNOUSERSITE=1`) รองรับ CPU, NVIDIA CUDA, AMD DirectML และ Intel IPEX
-2. **กลไก Smart Batch Resume, Session Auto-Save & Background Persistence:**
-  - **Session Auto-Save:** บันทึกข้อมูลที่กรอกทั้งหมดลง `logs\session_backups\` อัตโนมัติ และกู้คืนค่าชุดเดิมทันทีเมื่อเปิดหน้าเว็บใหม่
-  - **Background Persistence:** งานเรนเดอร์และสร้างคลังเสียง OpenUtau ทำงานต่อเนื่องในพื้นหลังแม้ปิดเบราว์เซอร์ สามารถเปิดเว็บเดิมกลับมาเชื่อมต่อเพื่อดูสถานะต่อได้ทันที
-3. **การเชื่อมต่อ DiffSinger + RVC Bridge และการใช้งานใน Thai OpenUtau:**
-  - นำเสียงสังเคราะห์จาก DiffSinger ผ่าน `diffsinger_to_rvc_bridge.py` หรือใช้แท็บ **🎙️ จัดเตรียมคลังเสียง OpenUtau** เพื่อแยกโฟลเดอร์เรนเดอร์และสร้างชุดคลังเสียงพร้อม `oto.ini` อัตโนมัติ
+        with gr.Row():
+            staff_status_bar = gr.Textbox(
+                label="🧭 ศูนย์ควบคุมหลังบ้าน & DiffSinger AI (Staff Backend Hub — แก้ไข Program.py กลางคันได้โดยไม่ต้องรีสตาร์ทเซิร์ฟเวอร์)",
+                value=_ui_staff_banner(),
+                lines=2,
+                interactive=False,
+                elem_classes=["delta-console-box"],
+            )
+            with gr.Column(scale=0, min_width=240):
+                btn_hot_reload_ui = gr.Button("⚡ รีโหลดหน้า UI ทันที (Hot-Reload)", variant="primary")
+                with gr.Row():
+                    btn_ds_start = gr.Button("🎵 เปิด DiffSinger (:20320)", size="sm")
+                    btn_ds_stop = gr.Button("🛑 ปิด DiffSinger", size="sm")
+        gr.Markdown(
+            "🔗 **ทางลัดระบบคู่ขนาน:** "
+            "[🧭 เปิดหน้าศูนย์แจ้งสถานะหลังบ้าน (/staff)](/staff) | "
+            "[🎵 เปิดหน้าเว็บ DiffSinger AI (Port 20320)](http://127.0.0.1:20320)"
+        )
+        btn_hot_reload_ui.click(_ui_trigger_hot_reload, [], [staff_status_bar], queue=False)
+        btn_ds_start.click(_ui_start_diffsinger, [], [staff_status_bar], queue=False)
+        btn_ds_stop.click(_ui_stop_diffsinger, [], [staff_status_bar], queue=False)
 
-### 🏋️ ตารางกรณีศึกษาการฝึกสอนโมเดล (Training Case Studies)
+        with gr.Row():
+            global_job_bar = gr.Textbox(
+                label="🛡️ สถานะงานพื้นหลังทั้งหมด & เซสชันสำรอง (Persistent Background Jobs — ปิดหน้าเว็บได้ งานยังเดินต่อจนจบ)",
+                value=job_mgr.list_active_jobs_summary(),
+                lines=2,
+                interactive=False,
+                elem_classes=["delta-console-box"],
+            )
+            btn_global_refresh = gr.Button("🔄 รีเฟรชสถานะงานทั้งหมด (Reconnect)", scale=0)
+        btn_global_refresh.click(
+            lambda: (_ui_staff_banner(), job_mgr.list_active_jobs_summary()),
+            [],
+            [staff_status_bar, global_job_bar],
+            queue=False,
+        )
 
-| กรณีศึกษาการเทรน | ชื่อการทดลอง (ตัวอย่าง) | Sample Rate | Version | Batch Size | Save Freq | Total Epochs | เหมาะสำหรับเครื่อง |
-| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
-| **เคส A: เทรนมาตรฐานเสียงไทย** | `KochujangAI_v3` | `40k` | `v2` | `6` | `40` | `200` | การ์ดจอ NVIDIA VRAM 6–8 GB |
-| **เคส B: เครื่อง CPU / DirectML / แรมน้อย** | `Andromeda_CPU` | `40k` | `v2` | `2` | `25` | `150` | CPU ทั่วไป หรือ GPU VRAM 4 GB |
-| **เคส C: คุณภาพสตูดิโอสูงสุด** | `DeltaVocal_48k` | `48k` | `v2` | `8` | `50` | `300` | การ์ดจอ NVIDIA VRAM 12 GB+ |
-            """)
+        with gr.Tabs():
+            with gr.TabItem("📖 คู่มือสอนใช้งาน & กรณีศึกษา (User Guide & Case Studies)"):
+                gr.Markdown(r"""
+    ## 📖 คู่มือสอนใช้งาน DELTA RVC Studio v4.8 พร้อมกรณีศึกษาการกรอกค่าที่ถูกต้อง
 
-        with gr.TabItem("การอนุมานโมเดล (Model Inference)"):
-            with gr.Row():
-                sid0 = gr.Dropdown(label="เลือกเสียงเป้าหมาย (Select Target Voice)", choices=names)
-                with gr.Column():
-                    refresh_button = gr.Button(
-                        "รีเฟรชข้อมูลเสียงและดัชนี (Refresh Voice & Index Data)", variant="primary"
+    ระบบมาพร้อมโมดูล **Studio Vocal Clean** อัตโนมัติ (ตัดเสียงเป่าไมค์ ลมพัด เสียงช๊อต และนอยส์พื้นหลัง พร้อมคงอารมณ์ร้องและลมหายใจ)
+
+    ### 🎤 ขั้นตอนการแปลงเสียงร้อง (Inference Workflow)
+    1. **เลือกโมเดลเสียง (`.pth`):** ในแท็บ *การอนุมานโมเดล* เลือกโมเดลเป้าหมาย แล้วเลือกไฟล์ `.index` คู่กัน
+    2. **ใส่พาธไฟล์เสียงต้นฉบับ:** เช่น `E:\Thai_RVC_WebUI_v.1.1\dataset\vocal_clean.wav` (แนะนำแยกเสียงร้องด้วยแท็บ UVR5 ก่อน)
+    3. **กรอกค่าพารามิเตอร์ตามกรณีศึกษา (หรือกดปุ่มโหลดกรณีศึกษา 1 คลิกด้านล่างแท็บ Inference):**
+
+    | กรณีศึกษาการแปลงเสียง | Pitch | Algorithm | Index Rate | Protect | Filter Radius | RMS Mix | ผลลัพธ์ที่ได้ |
+    | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+    | **เคส 1: เสียงร้องอารมณ์เต็ม (เพศเดียวกัน)** | `0` | `rmvpe` | `0.75` | `0.40` | `3` | `0.25` | เนื้อเสียงสมจริง มีลมหายใจและลูกคอครบ |
+    | **เคส 2: นักร้องชาย ➡️ โมเดลหญิง** | `+12` | `rmvpe` | `0.72` | `0.38` | `3` | `0.25` | เสียงหญิงใสเป็นธรรมชาติ ไม่แหลมแตก |
+    | **เคส 3: นักร้องหญิง ➡️ โมเดลชาย** | `-12` | `rmvpe` | `0.70` | `0.42` | `3` | `0.30` | เสียงชายทุ้มนุ่ม ไม่บวมไม่พร่า |
+    | **เคส 4: เสียงต้นฉบับมีลม/เสียงซ่า** | `0` | `rmvpe` | `0.60` | `0.33` | `5` | `0.20` | ลดเสียงแทรกและลมหายใจแรงเกินไป |
+
+    ### 🧩 สถาปัตยกรรมและเนื้อหาการใช้งาน Thai RVC ฉบับสมบูรณ์ (Restored Ecosystem Reference)
+    1. **ระบบ Dual-Server & Embedded Runtime:**
+      - **Thai RVC WebUI (`Program.py`):** พอร์ต `9378` (`http://127.0.0.1:9378`) | **DiffSinger WebUI (`DiffSinger/app.py`):** พอร์ต `20320` (`http://127.0.0.1:20320`, DDP `9379`)
+      - ใช้ `runtime\\python.exe` (Python `3.12.10`, ล้าง `PYTHONHOME`/`PYTHONPATH`, `PYTHONNOUSERSITE=1`) รองรับ CPU, NVIDIA CUDA, AMD DirectML และ Intel IPEX
+    2. **กลไก Smart Batch Resume, Session Auto-Save & Background Persistence:**
+      - **Session Auto-Save:** บันทึกข้อมูลที่กรอกทั้งหมดลง `logs\session_backups\` อัตโนมัติ และกู้คืนค่าชุดเดิมทันทีเมื่อเปิดหน้าเว็บใหม่
+      - **Background Persistence:** งานเรนเดอร์และสร้างคลังเสียง OpenUtau ทำงานต่อเนื่องในพื้นหลังแม้ปิดเบราว์เซอร์ สามารถเปิดเว็บเดิมกลับมาเชื่อมต่อเพื่อดูสถานะต่อได้ทันที
+    3. **การเชื่อมต่อ DiffSinger + RVC Bridge และการใช้งานใน Thai OpenUtau:**
+      - นำเสียงสังเคราะห์จาก DiffSinger ผ่าน `diffsinger_to_rvc_bridge.py` หรือใช้แท็บ **🎙️ จัดเตรียมคลังเสียง OpenUtau** เพื่อแยกโฟลเดอร์เรนเดอร์และสร้างชุดคลังเสียงพร้อม `oto.ini` อัตโนมัติ
+
+    ### 🏋️ ตารางกรณีศึกษาการฝึกสอนโมเดล (Training Case Studies)
+
+    | กรณีศึกษาการเทรน | ชื่อการทดลอง (ตัวอย่าง) | Sample Rate | Version | Batch Size | Save Freq | Total Epochs | เหมาะสำหรับเครื่อง |
+    | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+    | **เคส A: เทรนมาตรฐานเสียงไทย** | `KochujangAI_v3` | `40k` | `v2` | `6` | `40` | `200` | การ์ดจอ NVIDIA VRAM 6–8 GB |
+    | **เคส B: เครื่อง CPU / DirectML / แรมน้อย** | `Andromeda_CPU` | `40k` | `v2` | `2` | `25` | `150` | CPU ทั่วไป หรือ GPU VRAM 4 GB |
+    | **เคส C: คุณภาพสตูดิโอสูงสุด** | `DeltaVocal_48k` | `48k` | `v2` | `8` | `50` | `300` | การ์ดจอ NVIDIA VRAM 12 GB+ |
+                """)
+
+            with gr.TabItem("การอนุมานโมเดล (Model Inference)"):
+                with gr.Row():
+                    sid0 = gr.Dropdown(label="เลือกเสียงเป้าหมาย (Select Target Voice)", choices=names)
+                    with gr.Column():
+                        refresh_button = gr.Button(
+                            "รีเฟรชข้อมูลเสียงและดัชนี (Refresh Voice & Index Data)", variant="primary"
+                        )
+                        clean_button = gr.Button(
+                            "คืนค่าหน่วยความจำ VRAM (Clear VRAM)", variant="primary"
+                        )
+                    spk_item = gr.Slider(
+                        minimum=0,
+                        maximum=2333,
+                        step=1,
+                        label="โปรดระบุหมายเลขผู้พูด (Please Select Speaker ID)",
+                        value=0,
+                        visible=False,
+                        interactive=True,
                     )
-                    clean_button = gr.Button(
-                        "คืนค่าหน่วยความจำ VRAM (Clear VRAM)", variant="primary"
+                    vram_status_box = gr.Textbox(
+                        label="สถานะหน่วยความจำ (VRAM Status)",
+                        value="",
+                        interactive=False,
+                        visible=False,
                     )
-                spk_item = gr.Slider(
-                    minimum=0,
-                    maximum=2333,
-                    step=1,
-                    label="โปรดระบุหมายเลขผู้พูด (Please Select Speaker ID)",
-                    value=0,
-                    visible=False,
-                    interactive=True,
-                )
-                vram_status_box = gr.Textbox(
-                    label="สถานะหน่วยความจำ (VRAM Status)",
-                    value="",
-                    interactive=False,
-                    visible=False,
-                )
-                clean_button.click(fn=clear_vram, inputs=[], outputs=[vram_status_box], api_name="infer_clean", queue=False)
+                    clean_button.click(fn=clear_vram, inputs=[], outputs=[vram_status_box], api_name="infer_clean", queue=False)
 
-            with gr.Tabs():
-                with gr.TabItem("การประมวลผลไฟล์เดี่ยว (Single File Processing)"):
-                    with gr.Group():
+                with gr.Tabs():
+                    with gr.TabItem("การประมวลผลไฟล์เดี่ยว (Single File Processing)"):
+                        with gr.Group():
+                            with gr.Row():
+                                with gr.Column():
+                                    vc_transform0 = gr.Number(
+                                        label="ปรับระดับเสียง (Pitch Shifting: Semitones, +12 Octave Up, -12 Octave Down)",
+                                        value=session_mgr.get_value("vc_transform0", 0),
+                                    )
+                                    input_audio0 = gr.Textbox(
+                                        label="เส้นทางไฟล์เสียงต้นฉบับ (Source Audio Path)",
+                                        placeholder=os.path.join(now_dir, "Test.wav"),
+                                        value=session_mgr.get_value("input_audio0", ""),
+                                    )
+                                    file_index1 = gr.Textbox(
+                                        label="เส้นทางไฟล์ดัชนีระบุเอง (Custom Feature Index Path)",
+                                        placeholder="logs/model.index",
+                                        value=session_mgr.get_value("file_index1", ""),
+                                        interactive=True,
+                                    )
+                                    file_index2 = gr.Dropdown(
+                                        label="เลือกไฟล์ดัชนีอัตโนมัติ (Auto-Select Index Path)",
+                                        choices=index_paths,
+                                        interactive=True,
+                                    )
+                                    f0method0 = gr.Radio(
+                                        label="อัลกอริทึมวิเคราะห์ระดับเสียง (Pitch Extraction Algorithm)",
+                                        choices=(
+                                            ["pm", "harvest", "crepe", "rmvpe"]
+                                            if config.dml is False
+                                            else ["pm", "harvest", "rmvpe"]
+                                        ),
+                                        value=session_mgr.get_value("f0method0", "rmvpe"),
+                                        interactive=True,
+                                    )
+
+                                with gr.Column():
+                                    resample_sr0 = gr.Slider(
+                                        minimum=0,
+                                        maximum=48000,
+                                        step=1,
+                                        label="ปรับอัตราสุ่มตัวอย่างซ้ำ (Resampling Rate, 0 = Off)",
+                                        value=session_mgr.get_value("resample_sr0", 0),
+                                        interactive=True,
+                                    )
+                                    rms_mix_rate0 = gr.Slider(
+                                        minimum=0,
+                                        maximum=1,
+                                        label="ความเข้มข้นของการผสานระดับเสียง (Volume Envelope Mix Rate)",
+                                        value=session_mgr.get_value("rms_mix_rate0", 0.25),
+                                        interactive=True,
+                                    )
+                                    protect0 = gr.Slider(
+                                        minimum=0,
+                                        maximum=0.5,
+                                        step=0.01,
+                                        label="การปกป้องพยัญชนะและเสียงหายใจ (Breath & Consonant Protection, 0.5 = Off)",
+                                        value=session_mgr.get_value("protect0", 0.40),
+                                        interactive=True,
+                                    )
+                                    filter_radius0 = gr.Slider(
+                                        minimum=0,
+                                        maximum=7,
+                                        step=1,
+                                        label="รัศมีตัวกรองเสียงรบกวน (Median Filter Radius)",
+                                        value=session_mgr.get_value("filter_radius0", 3),
+                                        interactive=True,
+                                    )
+                                    index_rate1 = gr.Slider(
+                                        minimum=0,
+                                        maximum=1,
+                                        label="สัดส่วนการใช้อิทธิพลดัชนี (Index Influence Ratio)",
+                                        value=session_mgr.get_value("index_rate1", 0.75),
+                                        interactive=True,
+                                    )
+                                    f0_file = gr.File(
+                                        label="ไฟล์เส้นโค้งระดับเสียง (F0 Curve File, Optional)",
+                                        visible=False,
+                                    )
+
+                        with gr.Accordion("💡 ตัวอย่างการกรอกค่าที่ถูกต้อง & ปุ่มโหลดกรณีศึกษา (Inference Case Studies)", open=False):
+                            gr.Markdown(
+                                "คลิกปุ่มกรณีศึกษาด้านล่างเพื่อเติมค่า Pitch, Algorithm, Index Rate, Protect, Filter Radius และ RMS Mix ที่ถูกต้องทันที:"
+                            )
+                            with gr.Row():
+                                btn_rvc_case1 = gr.Button("📋 เคส 1: เสียงร้องอารมณ์เต็ม (เพศเดียวกัน: Pitch 0)")
+                                btn_rvc_case2 = gr.Button("📋 เคส 2: ชาย ➡️ หญิง (Pitch +12)")
+                                btn_rvc_case3 = gr.Button("📋 เคส 3: หญิง ➡️ ชาย (Pitch -12)")
+                                btn_rvc_case4 = gr.Button("📋 เคส 4: ต้นฉบับมีลม/นอยส์ (Filter 5)")
+
+                        with gr.Group():
+                            with gr.Column():
+                                with gr.Row():
+                                    but0 = gr.Button("▶️ เริ่มประมวลผล (Start Rendering)", variant="primary")
+                                    cancel_single_btn = gr.Button("🛑 ยกเลิกคิวการเรนเดอร์ (Cancel Render Queue)", variant="stop")
+                                with gr.Row():
+                                    vc_output1 = gr.Textbox(label="สถานะการเรนเดอร์และโค้ดวิเคราะห์ (Render Status & Code Diagnostics)", lines=8, elem_classes=["delta-console-box"])
+                                    vc_output2 = gr.Audio(
+                                        label="ผลลัพธ์เสียงที่สมบูรณ์แบบ (Perfect-Length Output Audio)"
+                                    )
+
+                                single_render_event = but0.click(
+                                    vc_single_safe,
+                                    [
+                                        spk_item,
+                                        input_audio0,
+                                        vc_transform0,
+                                        f0_file,
+                                        f0method0,
+                                        file_index1,
+                                        file_index2,
+                                        index_rate1,
+                                        filter_radius0,
+                                        resample_sr0,
+                                        rms_mix_rate0,
+                                        protect0,
+                                    ],
+                                    [vc_output1, vc_output2],
+                                    api_name="infer_convert",
+                                )
+                                cancel_single_btn.click(
+                                    fn=safe_cancel_process,
+                                    inputs=[],
+                                    outputs=[vc_output1],
+                                    cancels=[single_render_event],
+                                    queue=False,
+                                )
+                                btn_rvc_case1.click(
+                                    lambda: (0, "rmvpe", 0.75, 0.40, 3, 0.25, "📋 โหลดเคส 1: เสียงร้องอารมณ์เต็ม (Pitch=0, rmvpe, Index=0.75, Protect=0.40, Filter=3, RMS=0.25)"),
+                                    [],
+                                    [vc_transform0, f0method0, index_rate1, protect0, filter_radius0, rms_mix_rate0, vc_output1],
+                                )
+                                btn_rvc_case2.click(
+                                    lambda: (12, "rmvpe", 0.72, 0.38, 3, 0.25, "📋 โหลดเคส 2: ชาย -> หญิง (Pitch=+12, rmvpe, Index=0.72, Protect=0.38, Filter=3, RMS=0.25)"),
+                                    [],
+                                    [vc_transform0, f0method0, index_rate1, protect0, filter_radius0, rms_mix_rate0, vc_output1],
+                                )
+                                btn_rvc_case3.click(
+                                    lambda: (-12, "rmvpe", 0.70, 0.42, 3, 0.30, "📋 โหลดเคส 3: หญิง -> ชาย (Pitch=-12, rmvpe, Index=0.70, Protect=0.42, Filter=3, RMS=0.30)"),
+                                    [],
+                                    [vc_transform0, f0method0, index_rate1, protect0, filter_radius0, rms_mix_rate0, vc_output1],
+                                )
+                                btn_rvc_case4.click(
+                                    lambda: (0, "rmvpe", 0.60, 0.33, 5, 0.20, "📋 โหลดเคส 4: ต้นฉบับมีลม/นอยส์ (Pitch=0, rmvpe, Index=0.60, Protect=0.33, Filter=5, RMS=0.20)"),
+                                    [],
+                                    [vc_transform0, f0method0, index_rate1, protect0, filter_radius0, rms_mix_rate0, vc_output1],
+                                )
+
+                    with gr.TabItem("การประมวลผลแบบชุด (Batch Processing)"):
+                        gr.Markdown(
+                            "นำเข้าโฟลเดอร์ไฟล์เสียง หรืออัปโหลดหลายไฟล์เพื่อเรนเดอร์ด้วย RVC แบบต่อเนื่อง (รองรับโหมด Background ทำงานต่อแม้ปิดหน้าเว็บ)"
+                        )
                         with gr.Row():
                             with gr.Column():
-                                vc_transform0 = gr.Number(
-                                    label="ปรับระดับเสียง (Pitch Shifting: Semitones, +12 Octave Up, -12 Octave Down)",
-                                    value=session_mgr.get_value("vc_transform0", 0),
+                                vc_transform1 = gr.Number(
+                                    label="ปรับระดับเสียง (Pitch Shifting)",
+                                    value=session_mgr.get_value("vc_transform1", 0),
                                 )
-                                input_audio0 = gr.Textbox(
-                                    label="เส้นทางไฟล์เสียงต้นฉบับ (Source Audio Path)",
-                                    placeholder=os.path.join(now_dir, "Test.wav"),
-                                    value=session_mgr.get_value("input_audio0", ""),
+                                opt_input = gr.Textbox(
+                                    label="ไดเรกทอรีส่งออก (Output Directory)",
+                                    value=session_mgr.get_value("opt_input", os.path.join(now_dir, "opt_rvc")),
                                 )
-                                file_index1 = gr.Textbox(
-                                    label="เส้นทางไฟล์ดัชนีระบุเอง (Custom Feature Index Path)",
-                                    placeholder="logs/model.index",
-                                    value=session_mgr.get_value("file_index1", ""),
+                                file_index3 = gr.Textbox(
+                                    label="เส้นทางไฟล์ดัชนี (Feature Index Path)",
+                                    value=session_mgr.get_value("file_index3", ""),
                                     interactive=True,
                                 )
-                                file_index2 = gr.Dropdown(
-                                    label="เลือกไฟล์ดัชนีอัตโนมัติ (Auto-Select Index Path)",
+                                file_index4 = gr.Dropdown(
+                                    label="เลือกไฟล์ดัชนีอัตโนมัติ (Auto-Select Index)",
                                     choices=index_paths,
                                     interactive=True,
                                 )
-                                f0method0 = gr.Radio(
+                                f0method1 = gr.Radio(
                                     label="อัลกอริทึมวิเคราะห์ระดับเสียง (Pitch Extraction Algorithm)",
                                     choices=(
                                         ["pm", "harvest", "crepe", "rmvpe"]
                                         if config.dml is False
                                         else ["pm", "harvest", "rmvpe"]
                                     ),
-                                    value=session_mgr.get_value("f0method0", "rmvpe"),
+                                    value=session_mgr.get_value("f0method1", "rmvpe"),
+                                    interactive=True,
+                                )
+                                format1 = gr.Radio(
+                                    label="รูปแบบไฟล์ปลายทาง (Export Format)",
+                                    choices=["wav", "flac", "mp3", "m4a"],
+                                    value=session_mgr.get_value("format1", "wav"),
                                     interactive=True,
                                 )
 
                             with gr.Column():
-                                resample_sr0 = gr.Slider(
+                                resample_sr1 = gr.Slider(
                                     minimum=0,
                                     maximum=48000,
                                     step=1,
-                                    label="ปรับอัตราสุ่มตัวอย่างซ้ำ (Resampling Rate, 0 = Off)",
-                                    value=session_mgr.get_value("resample_sr0", 0),
+                                    label="ปรับอัตราสุ่มตัวอย่างซ้ำ (Resampling Rate)",
+                                    value=session_mgr.get_value("resample_sr1", 0),
                                     interactive=True,
                                 )
-                                rms_mix_rate0 = gr.Slider(
+                                rms_mix_rate1 = gr.Slider(
                                     minimum=0,
                                     maximum=1,
                                     label="ความเข้มข้นของการผสานระดับเสียง (Volume Envelope Mix Rate)",
-                                    value=session_mgr.get_value("rms_mix_rate0", 0.25),
+                                    value=session_mgr.get_value("rms_mix_rate1", 0.25),
                                     interactive=True,
                                 )
-                                protect0 = gr.Slider(
+                                protect1 = gr.Slider(
                                     minimum=0,
                                     maximum=0.5,
                                     step=0.01,
-                                    label="การปกป้องพยัญชนะและเสียงหายใจ (Breath & Consonant Protection, 0.5 = Off)",
-                                    value=session_mgr.get_value("protect0", 0.40),
+                                    label="การปกป้องพยัญชนะและเสียงหายใจ (Breath Protection)",
+                                    value=session_mgr.get_value("protect1", 0.45),
                                     interactive=True,
                                 )
-                                filter_radius0 = gr.Slider(
+                                filter_radius1 = gr.Slider(
                                     minimum=0,
                                     maximum=7,
                                     step=1,
                                     label="รัศมีตัวกรองเสียงรบกวน (Median Filter Radius)",
-                                    value=session_mgr.get_value("filter_radius0", 3),
+                                    value=session_mgr.get_value("filter_radius1", 1),
                                     interactive=True,
                                 )
-                                index_rate1 = gr.Slider(
+                                index_rate2 = gr.Slider(
                                     minimum=0,
                                     maximum=1,
                                     label="สัดส่วนการใช้อิทธิพลดัชนี (Index Influence Ratio)",
-                                    value=session_mgr.get_value("index_rate1", 0.75),
+                                    value=session_mgr.get_value("index_rate2", 0),
                                     interactive=True,
                                 )
-                                f0_file = gr.File(
-                                    label="ไฟล์เส้นโค้งระดับเสียง (F0 Curve File, Optional)",
-                                    visible=False,
-                                )
 
-                    with gr.Accordion("💡 ตัวอย่างการกรอกค่าที่ถูกต้อง & ปุ่มโหลดกรณีศึกษา (Inference Case Studies)", open=False):
-                        gr.Markdown(
-                            "คลิกปุ่มกรณีศึกษาด้านล่างเพื่อเติมค่า Pitch, Algorithm, Index Rate, Protect, Filter Radius และ RMS Mix ที่ถูกต้องทันที:"
-                        )
                         with gr.Row():
-                            btn_rvc_case1 = gr.Button("📋 เคส 1: เสียงร้องอารมณ์เต็ม (เพศเดียวกัน: Pitch 0)")
-                            btn_rvc_case2 = gr.Button("📋 เคส 2: ชาย ➡️ หญิง (Pitch +12)")
-                            btn_rvc_case3 = gr.Button("📋 เคส 3: หญิง ➡️ ชาย (Pitch -12)")
-                            btn_rvc_case4 = gr.Button("📋 เคส 4: ต้นฉบับมีลม/นอยส์ (Filter 5)")
-
-                    with gr.Group():
-                        with gr.Column():
-                            with gr.Row():
-                                but0 = gr.Button("▶️ เริ่มประมวลผล (Start Rendering)", variant="primary")
-                                cancel_single_btn = gr.Button("🛑 ยกเลิกคิวการเรนเดอร์ (Cancel Render Queue)", variant="stop")
-                            with gr.Row():
-                                vc_output1 = gr.Textbox(label="สถานะการเรนเดอร์และโค้ดวิเคราะห์ (Render Status & Code Diagnostics)", lines=8, elem_classes=["delta-console-box"])
-                                vc_output2 = gr.Audio(
-                                    label="ผลลัพธ์เสียงที่สมบูรณ์แบบ (Perfect-Length Output Audio)"
-                                )
-
-                            single_render_event = but0.click(
-                                vc_single_safe,
-                                [
-                                    spk_item,
-                                    input_audio0,
-                                    vc_transform0,
-                                    f0_file,
-                                    f0method0,
-                                    file_index1,
-                                    file_index2,
-                                    index_rate1,
-                                    filter_radius0,
-                                    resample_sr0,
-                                    rms_mix_rate0,
-                                    protect0,
-                                ],
-                                [vc_output1, vc_output2],
-                                api_name="infer_convert",
+                            dir_input = gr.Textbox(
+                                label="เส้นทางโฟลเดอร์ต้นฉบับ (Source Directory Path)",
+                                value=session_mgr.get_value("dir_input", ""),
+                                placeholder=os.path.join(now_dir, "dataset"),
                             )
-                            cancel_single_btn.click(
-                                fn=safe_cancel_process,
-                                inputs=[],
-                                outputs=[vc_output1],
-                                cancels=[single_render_event],
-                                queue=False,
-                            )
-                            btn_rvc_case1.click(
-                                lambda: (0, "rmvpe", 0.75, 0.40, 3, 0.25, "📋 โหลดเคส 1: เสียงร้องอารมณ์เต็ม (Pitch=0, rmvpe, Index=0.75, Protect=0.40, Filter=3, RMS=0.25)"),
-                                [],
-                                [vc_transform0, f0method0, index_rate1, protect0, filter_radius0, rms_mix_rate0, vc_output1],
-                            )
-                            btn_rvc_case2.click(
-                                lambda: (12, "rmvpe", 0.72, 0.38, 3, 0.25, "📋 โหลดเคส 2: ชาย -> หญิง (Pitch=+12, rmvpe, Index=0.72, Protect=0.38, Filter=3, RMS=0.25)"),
-                                [],
-                                [vc_transform0, f0method0, index_rate1, protect0, filter_radius0, rms_mix_rate0, vc_output1],
-                            )
-                            btn_rvc_case3.click(
-                                lambda: (-12, "rmvpe", 0.70, 0.42, 3, 0.30, "📋 โหลดเคส 3: หญิง -> ชาย (Pitch=-12, rmvpe, Index=0.70, Protect=0.42, Filter=3, RMS=0.30)"),
-                                [],
-                                [vc_transform0, f0method0, index_rate1, protect0, filter_radius0, rms_mix_rate0, vc_output1],
-                            )
-                            btn_rvc_case4.click(
-                                lambda: (0, "rmvpe", 0.60, 0.33, 5, 0.20, "📋 โหลดเคส 4: ต้นฉบับมีลม/นอยส์ (Pitch=0, rmvpe, Index=0.60, Protect=0.33, Filter=5, RMS=0.20)"),
-                                [],
-                                [vc_transform0, f0method0, index_rate1, protect0, filter_radius0, rms_mix_rate0, vc_output1],
+                            inputs = gr.File(
+                                file_count="multiple", label="หรือ อัปโหลดไฟล์เสียงหลายไฟล์ (Or Upload Multiple Files)"
                             )
 
-                with gr.TabItem("การประมวลผลแบบชุด (Batch Processing)"):
+                        with gr.Row():
+                            but1 = gr.Button(
+                                "▶️ เริ่มประมวลผลแบบชุด (Start Batch Render)", variant="primary"
+                            )
+                            but1_bg = gr.Button(
+                                "🛡️ รันแบบพื้นหลัง (Background — ปิดหน้าเว็บได้)", variant="primary"
+                            )
+                            but1_reconnect = gr.Button("🔄 ดึงสถานะงานพื้นหลังล่าสุด")
+                            cancel_btn = gr.Button("🛑 ยกเลิกคำสั่ง (Cancel Render)", variant="stop")
+                        vc_output3 = gr.Textbox(
+                            label="สถานะคิวการเรนเดอร์แบบชุดและการยกเลิกคิว (Batch Render Queue & Cancel Status)",
+                            value=job_mgr.get_status_text("batch_render"),
+                            lines=10,
+                            elem_classes=["delta-console-box"],
+                        )
+
+                        render_event = but1.click(
+                            batch_render_tracker,
+                            [
+                                sid0,
+                                spk_item,
+                                dir_input,
+                                opt_input,
+                                inputs,
+                                vc_transform1,
+                                f0method1,
+                                file_index3,
+                                file_index4,
+                                index_rate2,
+                                filter_radius1,
+                                resample_sr1,
+                                rms_mix_rate1,
+                                protect1,
+                                format1,
+                            ],
+                            [vc_output3],
+                            api_name="infer_convert_batch",
+                        )
+                        but1_bg.click(
+                            start_batch_render_background,
+                            [
+                                sid0,
+                                spk_item,
+                                dir_input,
+                                opt_input,
+                                vc_transform1,
+                                f0method1,
+                                file_index3,
+                                file_index4,
+                                index_rate2,
+                                filter_radius1,
+                                resample_sr1,
+                                rms_mix_rate1,
+                                protect1,
+                                format1,
+                            ],
+                            [vc_output3],
+                        )
+                        but1_reconnect.click(
+                            lambda: job_mgr.get_status_text("batch_render"),
+                            [],
+                            [vc_output3],
+                            queue=False,
+                        )
+                        cancel_btn.click(
+                            fn=safe_cancel_process,
+                            inputs=[],
+                            outputs=[vc_output3],
+                            cancels=[render_event],
+                            queue=False,
+                        )
+
+                refresh_button.click(
+                    fn=change_choices,
+                    inputs=[],
+                    outputs=[sid0, file_index2, file_index4],
+                    api_name="infer_refresh",
+                    queue=False,
+                )
+                sid0.change(
+                    fn=_on_select_model,
+                    inputs=[sid0, protect0, protect1],
+                    outputs=[spk_item, protect0, protect1, file_index2, file_index4],
+                    api_name="infer_change_voice",
+                )
+
+            with gr.TabItem("🎙️ จัดเตรียมคลังเสียง OpenUtau (OpenUtau VB Maker)"):
+                gr.Markdown(
+                    "### 🎙️ ระบบจัดเตรียมคลังเสียง OpenUtau\n"
+                    "- อ่านไฟล์ต้นฉบับจาก `\\For OpenUtau VB Making\\A Voicebank File`\n"
+                    "- แยกโฟลเดอร์ **ไฟล์เสียงที่เรนเดอร์** ออกจาก **โฟลเดอร์ชุดคลังเสียง OpenUtau** อย่างชัดเจน\n"
+                    "- คัดลอกไฟล์ **`oto.ini`** จากจุดที่เรนเดอร์/ต้นทางมาด้วยเสมอเมื่อเริ่มงาน และทำงานต่อในพื้นหลังแม้ปิดหน้าเว็บ"
+                )
+                with gr.Row():
+                    ou_vb_name = gr.Textbox(
+                        label="ชื่อคลังเสียง OpenUtau (Voicebank Name)",
+                        value=session_mgr.get_value("ou_vb_name", "DELTA_OpenUtau_VB"),
+                    )
+                    ou_source_dir = gr.Textbox(
+                        label=f"โฟลเดอร์ต้นฉบับ (ค่าเริ่มต้น: \\{DEFAULT_VB_SOURCE_REL})",
+                        value=session_mgr.get_value("ou_source_dir", resolve_vb_source_dir(now_dir)),
+                    )
+                with gr.Row():
+                    ou_render_dir = gr.Textbox(
+                        label="1. โฟลเดอร์เก็บไฟล์เสียงที่เรนเดอร์ (แยกเฉพาะไฟล์เสียงเรนเดอร์)",
+                        value=session_mgr.get_value(
+                            "ou_render_dir",
+                            os.path.join(now_dir, "opt", "OpenUtau_Rendered_Audio"),
+                        ),
+                    )
+                    ou_vb_out_dir = gr.Textbox(
+                        label="2. โฟลเดอร์ปลายทางชุดคลังเสียง OpenUtau (Voicebank Package พร้อม oto.ini)",
+                        value=session_mgr.get_value(
+                            "ou_vb_out_dir",
+                            os.path.join(now_dir, "UTAU_Export"),
+                        ),
+                    )
+                with gr.Row():
+                    ou_scan_btn = gr.Button("🔎 สแกนไฟล์ต้นฉบับ & oto.ini")
+                    ou_start_btn = gr.Button("🚀 เริ่มจัดเตรียมคลังเสียง (Background Mode)", variant="primary")
+                    ou_refresh_btn = gr.Button("🔄 ดึงสถานะงานล่าสุด (Reconnect)")
+                    ou_cancel_btn = gr.Button("🛑 ยกเลิกงาน", variant="stop")
+
+                ou_status_box = gr.Textbox(
+                    label="สถานะการจัดเตรียมคลังเสียง OpenUtau (Persistent Log)",
+                    value=job_mgr.get_status_text("openutau_vb"),
+                    lines=12,
+                    interactive=False,
+                    elem_classes=["delta-console-box"],
+                )
+
+                def _ou_scan_action(vb_name, src_dir, rnd_dir, vb_dir):
+                    session_mgr.save_fields({
+                        "ou_vb_name": vb_name,
+                        "ou_source_dir": src_dir,
+                        "ou_render_dir": rnd_dir,
+                        "ou_vb_out_dir": vb_dir,
+                    })
+                    info = scan_voicebank_source(resolve_vb_source_dir(now_dir, src_dir))
+                    return info["summary"]
+
+                def _ou_start_action(vb_name, src_dir, rnd_dir, vb_dir):
+                    session_mgr.save_fields({
+                        "ou_vb_name": vb_name,
+                        "ou_source_dir": src_dir,
+                        "ou_render_dir": rnd_dir,
+                        "ou_vb_out_dir": vb_dir,
+                    })
+                    return job_mgr.start_job(
+                        job_key="openutau_vb",
+                        title=f"OpenUtau VB: {vb_name}",
+                        target_fn=run_openutau_vb_pipeline,
+                        kwargs={
+                            "project_root": now_dir,
+                            "vb_name": vb_name,
+                            "source_dir": src_dir,
+                            "render_output_dir": rnd_dir,
+                            "vb_package_dir": vb_dir,
+                        },
+                    )
+
+                ou_scan_btn.click(
+                    _ou_scan_action,
+                    [ou_vb_name, ou_source_dir, ou_render_dir, ou_vb_out_dir],
+                    [ou_status_box],
+                )
+                ou_start_btn.click(
+                    _ou_start_action,
+                    [ou_vb_name, ou_source_dir, ou_render_dir, ou_vb_out_dir],
+                    [ou_status_box],
+                )
+                ou_refresh_btn.click(
+                    lambda: job_mgr.get_status_text("openutau_vb"),
+                    [],
+                    [ou_status_box],
+                    queue=False,
+                )
+                ou_cancel_btn.click(
+                    lambda: job_mgr.cancel_job("openutau_vb"),
+                    [],
+                    [ou_status_box],
+                    queue=False,
+                )
+
+            with gr.TabItem("เครื่องมือแยกเสียง (UVR5 Separation)"):
+                with gr.Group():
                     gr.Markdown(
-                        "นำเข้าโฟลเดอร์ไฟล์เสียง หรืออัปโหลดหลายไฟล์เพื่อเรนเดอร์ด้วย RVC แบบต่อเนื่อง (รองรับโหมด Background ทำงานต่อแม้ปิดหน้าเว็บ)"
+                        "ระบบแยกเสียงร้องและเสียงดนตรีด้วยโมเดล UVR5 เพื่อเตรียมไฟล์เสียงก่อนเข้าสู่กระบวนการ RVC"
                     )
                     with gr.Row():
                         with gr.Column():
-                            vc_transform1 = gr.Number(
-                                label="ปรับระดับเสียง (Pitch Shifting)",
-                                value=session_mgr.get_value("vc_transform1", 0),
+                            dir_wav_input = gr.Textbox(
+                                label="โฟลเดอร์เสียงต้นฉบับ (Input Audio Directory)",
+                                placeholder=os.path.join(now_dir, "Input_UVR"),
+                                value=session_mgr.get_value("dir_wav_input", ""),
                             )
-                            opt_input = gr.Textbox(
-                                label="ไดเรกทอรีส่งออก (Output Directory)",
-                                value=session_mgr.get_value("opt_input", os.path.join(now_dir, "opt_rvc")),
+                            wav_inputs = gr.File(
+                                file_count="multiple",
+                                label="หรือ อัปโหลดไฟล์เสียง (Or Upload Audio Files)",
                             )
-                            file_index3 = gr.Textbox(
-                                label="เส้นทางไฟล์ดัชนี (Feature Index Path)",
-                                value=session_mgr.get_value("file_index3", ""),
+                        with gr.Column():
+                            model_choose = gr.Dropdown(
+                                label="เลือกโมเดล (Select Model)", choices=uvr5_names
+                            )
+                            agg = gr.Slider(
+                                minimum=0,
+                                maximum=20,
+                                step=1,
+                                label="ความดุดันในการสกัดเสียง (Aggressiveness)",
+                                value=10,
                                 interactive=True,
+                                visible=False,
                             )
-                            file_index4 = gr.Dropdown(
-                                label="เลือกไฟล์ดัชนีอัตโนมัติ (Auto-Select Index)",
-                                choices=index_paths,
-                                interactive=True,
+                            opt_vocal_root = gr.Textbox(
+                                label="โฟลเดอร์สำหรับเสียงหลัก (Output Vocal Directory)",
+                                value=session_mgr.get_value("opt_vocal_root", "opt"),
                             )
-                            f0method1 = gr.Radio(
-                                label="อัลกอริทึมวิเคราะห์ระดับเสียง (Pitch Extraction Algorithm)",
-                                choices=(
-                                    ["pm", "harvest", "crepe", "rmvpe"]
-                                    if config.dml is False
-                                    else ["pm", "harvest", "rmvpe"]
-                                ),
-                                value=session_mgr.get_value("f0method1", "rmvpe"),
-                                interactive=True,
+                            opt_ins_root = gr.Textbox(
+                                label="โฟลเดอร์สำหรับเสียงดนตรี (Output Instrument Directory)",
+                                value=session_mgr.get_value("opt_ins_root", "opt"),
                             )
-                            format1 = gr.Radio(
-                                label="รูปแบบไฟล์ปลายทาง (Export Format)",
+                            format0 = gr.Radio(
+                                label="รูปแบบไฟล์ (Export Format)",
                                 choices=["wav", "flac", "mp3", "m4a"],
-                                value=session_mgr.get_value("format1", "wav"),
+                                value=session_mgr.get_value("format0", "flac"),
                                 interactive=True,
                             )
+                    but2 = gr.Button("▶️ เริ่มการแยกเสียง (Start Separation)", variant="primary")
+                    vc_output4 = gr.Textbox(label="สถานะการทำงาน (Operation Log)", lines=8, elem_classes=["delta-console-box"])
+                    but2.click(
+                        uvr_safe,
+                        [
+                            model_choose,
+                            dir_wav_input,
+                            opt_vocal_root,
+                            wav_inputs,
+                            opt_ins_root,
+                            agg,
+                            format0,
+                        ],
+                        [vc_output4],
+                        api_name="uvr_convert",
+                    )
 
+            with gr.TabItem("การฝึกสอนโมเดล RVC (Training)"):
+                gr.Markdown("ตั้งค่าและดำเนินการฝึกสอนโมเดลเสียง RVC ของคุณ (Setup and execute RVC voice model training).")
+                with gr.Accordion("💡 ตัวอย่างการกรอกค่าที่ถูกต้อง & ปุ่มโหลดกรณีศึกษาการเทรน (Training Case Studies)", open=False):
+                    gr.Markdown(
+                        "- **ชื่อการทดลอง:** ใช้ภาษาอังกฤษไม่มีเว้นวรรค เช่น `KochujangAI_v3`\n"
+                        "- **โฟลเดอร์ชุดข้อมูล:** วางไฟล์เสียงร้องสะอาด `.wav` ความยาวรวม 5–15 นาที ใน `dataset/<ชื่อนักร้อง>`\n"
+                        "- กดปุ่มกรณีศึกษาด้านล่างเพื่อเติมค่าที่เหมาะสมกับสเปกเครื่องของคุณทันที:"
+                    )
+                    with gr.Row():
+                        btn_tr_case_std = gr.Button("📋 เคส A: เทรนมาตรฐาน GPU 6–8GB (40k / v2 / Batch 6 / 200 รอบ)")
+                        btn_tr_case_cpu = gr.Button("📋 เคส B: เครื่อง CPU หรือ VRAM 4GB (40k / v2 / Batch 2 / 150 รอบ)")
+                        btn_tr_case_hq = gr.Button("📋 เคส C: สตูดิโอสูงสุด GPU 12GB+ (48k / v2 / Batch 8 / 300 รอบ)")
+                with gr.Row():
+                    exp_dir1 = gr.Textbox(
+                        label="ชื่อการทดลอง (Experiment Name)",
+                        value=session_mgr.get_value("exp_dir1", "RVC_Model"),
+                    )
+                    sr2 = gr.Radio(
+                        label="อัตราการสุ่มตัวอย่างเป้าหมาย (Target Sample Rate)",
+                        choices=["40k", "48k"],
+                        value=session_mgr.get_value("sr2", "40k"),
+                        interactive=True,
+                    )
+                    if_f0_3 = gr.Radio(
+                        label="ใช้การชี้นำระดับเสียงหรือไม่? (Use Pitch Guidance?)",
+                        choices=[True, False],
+                        value=session_mgr.get_value("if_f0_3", True),
+                        interactive=True,
+                    )
+                    version19 = gr.Radio(
+                        label="เวอร์ชันของโมเดล (Model Version)",
+                        choices=["v1", "v2"],
+                        value=session_mgr.get_value("version19", "v2"),
+                        interactive=True,
+                    )
+                    np7 = gr.Slider(
+                        minimum=1,
+                        maximum=max(1, config.n_cpu),
+                        step=1,
+                        label="เธรด CPU ที่ใช้ (CPU Threads Used)",
+                        value=session_mgr.get_value("np7", max(1, int(np.ceil(config.n_cpu / 1.5)))),
+                        interactive=True,
+                    )
+
+                with gr.Group():
+                    with gr.Row():
+                        trainset_dir4 = gr.Textbox(
+                            label="โฟลเดอร์ชุดข้อมูล (Dataset Directory)",
+                            value=session_mgr.get_value("trainset_dir4", os.path.join(now_dir, "dataset")),
+                        )
+                        spk_id5 = gr.Slider(
+                            minimum=0, maximum=4, step=1, label="หมายเลขผู้พูด (Speaker ID)", value=0, interactive=True
+                        )
+                        but_prep = gr.Button("⚙️ ประมวลผลข้อมูล (Process Data)", variant="primary")
+                        info1 = gr.Textbox(label="สถานะการเตรียมข้อมูลเต็มระบบ (Preprocess Console)", value="", lines=6, elem_classes=["delta-console-box"])
+                        but_prep.click(
+                            preprocess_dataset,
+                            [trainset_dir4, exp_dir1, sr2, np7],
+                            [info1],
+                            api_name="train_preprocess",
+                        )
+
+                with gr.Group():
+                    with gr.Row():
                         with gr.Column():
-                            resample_sr1 = gr.Slider(
-                                minimum=0,
-                                maximum=48000,
-                                step=1,
-                                label="ปรับอัตราสุ่มตัวอย่างซ้ำ (Resampling Rate)",
-                                value=session_mgr.get_value("resample_sr1", 0),
+                            gpus6 = gr.Textbox(
+                                label="หมายเลข GPU (GPU IDs)",
+                                value=gpus,
+                                interactive=True,
+                                visible=F0GPUVisible,
+                            )
+                            gpu_info9 = gr.Textbox(
+                                label="ข้อมูลระบบฮาร์ดแวร์ (Hardware Info)",
+                                value=gpu_info,
+                                visible=F0GPUVisible,
+                            )
+                        with gr.Column():
+                            f0method8 = gr.Radio(
+                                label="อัลกอริทึมสกัดระดับเสียง (Pitch Extraction Algorithm)",
+                                choices=["pm", "harvest", "dio", "rmvpe", "rmvpe_gpu"],
+                                value=session_mgr.get_value("f0method8", "rmvpe"),
                                 interactive=True,
                             )
-                            rms_mix_rate1 = gr.Slider(
-                                minimum=0,
-                                maximum=1,
-                                label="ความเข้มข้นของการผสานระดับเสียง (Volume Envelope Mix Rate)",
-                                value=session_mgr.get_value("rms_mix_rate1", 0.25),
+                            gpus_rmvpe = gr.Textbox(
+                                label="GPU สำหรับ RMVPE (GPUs for RMVPE)",
+                                value=gpus,
                                 interactive=True,
+                                visible=F0GPUVisible,
                             )
-                            protect1 = gr.Slider(
-                                minimum=0,
-                                maximum=0.5,
-                                step=0.01,
-                                label="การปกป้องพยัญชนะและเสียงหายใจ (Breath Protection)",
-                                value=session_mgr.get_value("protect1", 0.45),
-                                interactive=True,
-                            )
-                            filter_radius1 = gr.Slider(
-                                minimum=0,
-                                maximum=7,
-                                step=1,
-                                label="รัศมีตัวกรองเสียงรบกวน (Median Filter Radius)",
-                                value=session_mgr.get_value("filter_radius1", 1),
-                                interactive=True,
-                            )
-                            index_rate2 = gr.Slider(
-                                minimum=0,
-                                maximum=1,
-                                label="สัดส่วนการใช้อิทธิพลดัชนี (Index Influence Ratio)",
-                                value=session_mgr.get_value("index_rate2", 0),
-                                interactive=True,
-                            )
+                        but_feat = gr.Button("⚙️ สกัดคุณลักษณะเสียง (Extract Features)", variant="primary")
+                        info2 = gr.Textbox(label="สถานะการสกัดคุณลักษณะเต็มระบบ (Feature Extraction Console)", value="", lines=8, max_lines=12, elem_classes=["delta-console-box"])
+                        f0method8.change(fn=change_f0_method, inputs=[f0method8], outputs=[gpus_rmvpe])
+                        but_feat.click(
+                            extract_f0_feature,
+                            [gpus6, np7, f0method8, if_f0_3, exp_dir1, version19, gpus_rmvpe],
+                            [info2],
+                            api_name="train_extract_f0_feature",
+                        )
 
+                with gr.Group():
                     with gr.Row():
-                        dir_input = gr.Textbox(
-                            label="เส้นทางโฟลเดอร์ต้นฉบับ (Source Directory Path)",
-                            value=session_mgr.get_value("dir_input", ""),
-                            placeholder=os.path.join(now_dir, "dataset"),
-                        )
-                        inputs = gr.File(
-                            file_count="multiple", label="หรือ อัปโหลดไฟล์เสียงหลายไฟล์ (Or Upload Multiple Files)"
-                        )
-
-                    with gr.Row():
-                        but1 = gr.Button(
-                            "▶️ เริ่มประมวลผลแบบชุด (Start Batch Render)", variant="primary"
-                        )
-                        but1_bg = gr.Button(
-                            "🛡️ รันแบบพื้นหลัง (Background — ปิดหน้าเว็บได้)", variant="primary"
-                        )
-                        but1_reconnect = gr.Button("🔄 ดึงสถานะงานพื้นหลังล่าสุด")
-                        cancel_btn = gr.Button("🛑 ยกเลิกคำสั่ง (Cancel Render)", variant="stop")
-                    vc_output3 = gr.Textbox(
-                        label="สถานะคิวการเรนเดอร์แบบชุดและการยกเลิกคิว (Batch Render Queue & Cancel Status)",
-                        value=job_mgr.get_status_text("batch_render"),
-                        lines=10,
-                        elem_classes=["delta-console-box"],
-                    )
-
-                    render_event = but1.click(
-                        batch_render_tracker,
-                        [
-                            sid0,
-                            spk_item,
-                            dir_input,
-                            opt_input,
-                            inputs,
-                            vc_transform1,
-                            f0method1,
-                            file_index3,
-                            file_index4,
-                            index_rate2,
-                            filter_radius1,
-                            resample_sr1,
-                            rms_mix_rate1,
-                            protect1,
-                            format1,
-                        ],
-                        [vc_output3],
-                        api_name="infer_convert_batch",
-                    )
-                    but1_bg.click(
-                        start_batch_render_background,
-                        [
-                            sid0,
-                            spk_item,
-                            dir_input,
-                            opt_input,
-                            vc_transform1,
-                            f0method1,
-                            file_index3,
-                            file_index4,
-                            index_rate2,
-                            filter_radius1,
-                            resample_sr1,
-                            rms_mix_rate1,
-                            protect1,
-                            format1,
-                        ],
-                        [vc_output3],
-                    )
-                    but1_reconnect.click(
-                        lambda: job_mgr.get_status_text("batch_render"),
-                        [],
-                        [vc_output3],
-                        queue=False,
-                    )
-                    cancel_btn.click(
-                        fn=safe_cancel_process,
-                        inputs=[],
-                        outputs=[vc_output3],
-                        cancels=[render_event],
-                        queue=False,
-                    )
-
-            refresh_button.click(
-                fn=change_choices,
-                inputs=[],
-                outputs=[sid0, file_index2, file_index4],
-                api_name="infer_refresh",
-                queue=False,
-            )
-            sid0.change(
-                fn=_on_select_model,
-                inputs=[sid0, protect0, protect1],
-                outputs=[spk_item, protect0, protect1, file_index2, file_index4],
-                api_name="infer_change_voice",
-            )
-
-        with gr.TabItem("🎙️ จัดเตรียมคลังเสียง OpenUtau (OpenUtau VB Maker)"):
-            gr.Markdown(
-                "### 🎙️ ระบบจัดเตรียมคลังเสียง OpenUtau\n"
-                "- อ่านไฟล์ต้นฉบับจาก `\\For OpenUtau VB Making\\A Voicebank File`\n"
-                "- แยกโฟลเดอร์ **ไฟล์เสียงที่เรนเดอร์** ออกจาก **โฟลเดอร์ชุดคลังเสียง OpenUtau** อย่างชัดเจน\n"
-                "- คัดลอกไฟล์ **`oto.ini`** จากจุดที่เรนเดอร์/ต้นทางมาด้วยเสมอเมื่อเริ่มงาน และทำงานต่อในพื้นหลังแม้ปิดหน้าเว็บ"
-            )
-            with gr.Row():
-                ou_vb_name = gr.Textbox(
-                    label="ชื่อคลังเสียง OpenUtau (Voicebank Name)",
-                    value=session_mgr.get_value("ou_vb_name", "DELTA_OpenUtau_VB"),
-                )
-                ou_source_dir = gr.Textbox(
-                    label=f"โฟลเดอร์ต้นฉบับ (ค่าเริ่มต้น: \\{DEFAULT_VB_SOURCE_REL})",
-                    value=session_mgr.get_value("ou_source_dir", resolve_vb_source_dir(now_dir)),
-                )
-            with gr.Row():
-                ou_render_dir = gr.Textbox(
-                    label="1. โฟลเดอร์เก็บไฟล์เสียงที่เรนเดอร์ (แยกเฉพาะไฟล์เสียงเรนเดอร์)",
-                    value=session_mgr.get_value(
-                        "ou_render_dir",
-                        os.path.join(now_dir, "opt", "OpenUtau_Rendered_Audio"),
-                    ),
-                )
-                ou_vb_out_dir = gr.Textbox(
-                    label="2. โฟลเดอร์ปลายทางชุดคลังเสียง OpenUtau (Voicebank Package พร้อม oto.ini)",
-                    value=session_mgr.get_value(
-                        "ou_vb_out_dir",
-                        os.path.join(now_dir, "UTAU_Export"),
-                    ),
-                )
-            with gr.Row():
-                ou_scan_btn = gr.Button("🔎 สแกนไฟล์ต้นฉบับ & oto.ini")
-                ou_start_btn = gr.Button("🚀 เริ่มจัดเตรียมคลังเสียง (Background Mode)", variant="primary")
-                ou_refresh_btn = gr.Button("🔄 ดึงสถานะงานล่าสุด (Reconnect)")
-                ou_cancel_btn = gr.Button("🛑 ยกเลิกงาน", variant="stop")
-
-            ou_status_box = gr.Textbox(
-                label="สถานะการจัดเตรียมคลังเสียง OpenUtau (Persistent Log)",
-                value=job_mgr.get_status_text("openutau_vb"),
-                lines=12,
-                interactive=False,
-                elem_classes=["delta-console-box"],
-            )
-
-            def _ou_scan_action(vb_name, src_dir, rnd_dir, vb_dir):
-                session_mgr.save_fields({
-                    "ou_vb_name": vb_name,
-                    "ou_source_dir": src_dir,
-                    "ou_render_dir": rnd_dir,
-                    "ou_vb_out_dir": vb_dir,
-                })
-                info = scan_voicebank_source(resolve_vb_source_dir(now_dir, src_dir))
-                return info["summary"]
-
-            def _ou_start_action(vb_name, src_dir, rnd_dir, vb_dir):
-                session_mgr.save_fields({
-                    "ou_vb_name": vb_name,
-                    "ou_source_dir": src_dir,
-                    "ou_render_dir": rnd_dir,
-                    "ou_vb_out_dir": vb_dir,
-                })
-                return job_mgr.start_job(
-                    job_key="openutau_vb",
-                    title=f"OpenUtau VB: {vb_name}",
-                    target_fn=run_openutau_vb_pipeline,
-                    kwargs={
-                        "project_root": now_dir,
-                        "vb_name": vb_name,
-                        "source_dir": src_dir,
-                        "render_output_dir": rnd_dir,
-                        "vb_package_dir": vb_dir,
-                    },
-                )
-
-            ou_scan_btn.click(
-                _ou_scan_action,
-                [ou_vb_name, ou_source_dir, ou_render_dir, ou_vb_out_dir],
-                [ou_status_box],
-            )
-            ou_start_btn.click(
-                _ou_start_action,
-                [ou_vb_name, ou_source_dir, ou_render_dir, ou_vb_out_dir],
-                [ou_status_box],
-            )
-            ou_refresh_btn.click(
-                lambda: job_mgr.get_status_text("openutau_vb"),
-                [],
-                [ou_status_box],
-                queue=False,
-            )
-            ou_cancel_btn.click(
-                lambda: job_mgr.cancel_job("openutau_vb"),
-                [],
-                [ou_status_box],
-                queue=False,
-            )
-
-        with gr.TabItem("เครื่องมือแยกเสียง (UVR5 Separation)"):
-            with gr.Group():
-                gr.Markdown(
-                    "ระบบแยกเสียงร้องและเสียงดนตรีด้วยโมเดล UVR5 เพื่อเตรียมไฟล์เสียงก่อนเข้าสู่กระบวนการ RVC"
-                )
-                with gr.Row():
-                    with gr.Column():
-                        dir_wav_input = gr.Textbox(
-                            label="โฟลเดอร์เสียงต้นฉบับ (Input Audio Directory)",
-                            placeholder=os.path.join(now_dir, "Input_UVR"),
-                            value=session_mgr.get_value("dir_wav_input", ""),
-                        )
-                        wav_inputs = gr.File(
-                            file_count="multiple",
-                            label="หรือ อัปโหลดไฟล์เสียง (Or Upload Audio Files)",
-                        )
-                    with gr.Column():
-                        model_choose = gr.Dropdown(
-                            label="เลือกโมเดล (Select Model)", choices=uvr5_names
-                        )
-                        agg = gr.Slider(
-                            minimum=0,
-                            maximum=20,
+                        save_epoch10 = gr.Slider(
+                            minimum=1,
+                            maximum=50,
                             step=1,
-                            label="ความดุดันในการสกัดเสียง (Aggressiveness)",
-                            value=10,
-                            interactive=True,
-                            visible=False,
-                        )
-                        opt_vocal_root = gr.Textbox(
-                            label="โฟลเดอร์สำหรับเสียงหลัก (Output Vocal Directory)",
-                            value=session_mgr.get_value("opt_vocal_root", "opt"),
-                        )
-                        opt_ins_root = gr.Textbox(
-                            label="โฟลเดอร์สำหรับเสียงดนตรี (Output Instrument Directory)",
-                            value=session_mgr.get_value("opt_ins_root", "opt"),
-                        )
-                        format0 = gr.Radio(
-                            label="รูปแบบไฟล์ (Export Format)",
-                            choices=["wav", "flac", "mp3", "m4a"],
-                            value=session_mgr.get_value("format0", "flac"),
+                            label="ความถี่ในการบันทึก / รอบ (Save Frequency)",
+                            value=session_mgr.get_value("save_epoch10", 40),
                             interactive=True,
                         )
-                but2 = gr.Button("▶️ เริ่มการแยกเสียง (Start Separation)", variant="primary")
-                vc_output4 = gr.Textbox(label="สถานะการทำงาน (Operation Log)", lines=8, elem_classes=["delta-console-box"])
-                but2.click(
-                    uvr_safe,
-                    [
-                        model_choose,
-                        dir_wav_input,
-                        opt_vocal_root,
-                        wav_inputs,
-                        opt_ins_root,
-                        agg,
-                        format0,
-                    ],
-                    [vc_output4],
-                    api_name="uvr_convert",
-                )
-
-        with gr.TabItem("การฝึกสอนโมเดล RVC (Training)"):
-            gr.Markdown("ตั้งค่าและดำเนินการฝึกสอนโมเดลเสียง RVC ของคุณ (Setup and execute RVC voice model training).")
-            with gr.Accordion("💡 ตัวอย่างการกรอกค่าที่ถูกต้อง & ปุ่มโหลดกรณีศึกษาการเทรน (Training Case Studies)", open=False):
-                gr.Markdown(
-                    "- **ชื่อการทดลอง:** ใช้ภาษาอังกฤษไม่มีเว้นวรรค เช่น `KochujangAI_v3`\n"
-                    "- **โฟลเดอร์ชุดข้อมูล:** วางไฟล์เสียงร้องสะอาด `.wav` ความยาวรวม 5–15 นาที ใน `dataset/<ชื่อนักร้อง>`\n"
-                    "- กดปุ่มกรณีศึกษาด้านล่างเพื่อเติมค่าที่เหมาะสมกับสเปกเครื่องของคุณทันที:"
-                )
-                with gr.Row():
-                    btn_tr_case_std = gr.Button("📋 เคส A: เทรนมาตรฐาน GPU 6–8GB (40k / v2 / Batch 6 / 200 รอบ)")
-                    btn_tr_case_cpu = gr.Button("📋 เคส B: เครื่อง CPU หรือ VRAM 4GB (40k / v2 / Batch 2 / 150 รอบ)")
-                    btn_tr_case_hq = gr.Button("📋 เคส C: สตูดิโอสูงสุด GPU 12GB+ (48k / v2 / Batch 8 / 300 รอบ)")
-            with gr.Row():
-                exp_dir1 = gr.Textbox(
-                    label="ชื่อการทดลอง (Experiment Name)",
-                    value=session_mgr.get_value("exp_dir1", "RVC_Model"),
-                )
-                sr2 = gr.Radio(
-                    label="อัตราการสุ่มตัวอย่างเป้าหมาย (Target Sample Rate)",
-                    choices=["40k", "48k"],
-                    value=session_mgr.get_value("sr2", "40k"),
-                    interactive=True,
-                )
-                if_f0_3 = gr.Radio(
-                    label="ใช้การชี้นำระดับเสียงหรือไม่? (Use Pitch Guidance?)",
-                    choices=[True, False],
-                    value=session_mgr.get_value("if_f0_3", True),
-                    interactive=True,
-                )
-                version19 = gr.Radio(
-                    label="เวอร์ชันของโมเดล (Model Version)",
-                    choices=["v1", "v2"],
-                    value=session_mgr.get_value("version19", "v2"),
-                    interactive=True,
-                )
-                np7 = gr.Slider(
-                    minimum=1,
-                    maximum=max(1, config.n_cpu),
-                    step=1,
-                    label="เธรด CPU ที่ใช้ (CPU Threads Used)",
-                    value=session_mgr.get_value("np7", max(1, int(np.ceil(config.n_cpu / 1.5)))),
-                    interactive=True,
-                )
-
-            with gr.Group():
-                with gr.Row():
-                    trainset_dir4 = gr.Textbox(
-                        label="โฟลเดอร์ชุดข้อมูล (Dataset Directory)",
-                        value=session_mgr.get_value("trainset_dir4", os.path.join(now_dir, "dataset")),
-                    )
-                    spk_id5 = gr.Slider(
-                        minimum=0, maximum=4, step=1, label="หมายเลขผู้พูด (Speaker ID)", value=0, interactive=True
-                    )
-                    but_prep = gr.Button("⚙️ ประมวลผลข้อมูล (Process Data)", variant="primary")
-                    info1 = gr.Textbox(label="สถานะการเตรียมข้อมูลเต็มระบบ (Preprocess Console)", value="", lines=6, elem_classes=["delta-console-box"])
-                    but_prep.click(
-                        preprocess_dataset,
-                        [trainset_dir4, exp_dir1, sr2, np7],
-                        [info1],
-                        api_name="train_preprocess",
-                    )
-
-            with gr.Group():
-                with gr.Row():
-                    with gr.Column():
-                        gpus6 = gr.Textbox(
-                            label="หมายเลข GPU (GPU IDs)",
-                            value=gpus,
-                            interactive=True,
-                            visible=F0GPUVisible,
-                        )
-                        gpu_info9 = gr.Textbox(
-                            label="ข้อมูลระบบฮาร์ดแวร์ (Hardware Info)",
-                            value=gpu_info,
-                            visible=F0GPUVisible,
-                        )
-                    with gr.Column():
-                        f0method8 = gr.Radio(
-                            label="อัลกอริทึมสกัดระดับเสียง (Pitch Extraction Algorithm)",
-                            choices=["pm", "harvest", "dio", "rmvpe", "rmvpe_gpu"],
-                            value=session_mgr.get_value("f0method8", "rmvpe"),
+                        total_epoch11 = gr.Slider(
+                            minimum=2,
+                            maximum=1000,
+                            step=1,
+                            label="จำนวนรอบทั้งหมด (Total Epochs)",
+                            value=session_mgr.get_value("total_epoch11", 200),
                             interactive=True,
                         )
-                        gpus_rmvpe = gr.Textbox(
-                            label="GPU สำหรับ RMVPE (GPUs for RMVPE)",
-                            value=gpus,
+                        batch_size12 = gr.Slider(
+                            minimum=1,
+                            maximum=40,
+                            step=1,
+                            label="ขนาดแบทช์ต่อ GPU (Batch Size per GPU)",
+                            value=session_mgr.get_value("batch_size12", default_batch_size),
                             interactive=True,
-                            visible=F0GPUVisible,
                         )
-                    but_feat = gr.Button("⚙️ สกัดคุณลักษณะเสียง (Extract Features)", variant="primary")
-                    info2 = gr.Textbox(label="สถานะการสกัดคุณลักษณะเต็มระบบ (Feature Extraction Console)", value="", lines=8, max_lines=12, elem_classes=["delta-console-box"])
-                    f0method8.change(fn=change_f0_method, inputs=[f0method8], outputs=[gpus_rmvpe])
-                    but_feat.click(
-                        extract_f0_feature,
-                        [gpus6, np7, f0method8, if_f0_3, exp_dir1, version19, gpus_rmvpe],
-                        [info2],
-                        api_name="train_extract_f0_feature",
+                        if_save_latest13 = gr.Radio(
+                            label="บันทึกเฉพาะโมเดลล่าสุด? (Save only latest?)", choices=["Yes", "No"], value="Yes", interactive=True
+                        )
+                        if_cache_gpu17 = gr.Radio(
+                            label="แคชข้อมูลลง VRAM? (Cache to VRAM?)", choices=["Yes", "No"], value="Yes" if if_gpu_ok else "No", interactive=True
+                        )
+                        if_save_every_weights18 = gr.Radio(
+                            label="บันทึกไฟล์น้ำหนักเป็นระยะ? (Save weights periodically?)", choices=["Yes", "No"], value="Yes", interactive=True
+                        )
+
+                    default_g, default_d = get_pretrained_models("_v2", "f0", "40k")
+                    with gr.Row():
+                        pretrained_G14 = gr.Textbox(
+                            label="โมเดลพื้นฐาน G (Pretrained G)", value=default_g, interactive=True
+                        )
+                        pretrained_D15 = gr.Textbox(
+                            label="โมเดลพื้นฐาน D (Pretrained D)", value=default_d, interactive=True
+                        )
+
+                        sr2.change(change_sr2, [sr2, if_f0_3, version19], [pretrained_G14, pretrained_D15])
+                        version19.change(
+                            change_version19, [sr2, if_f0_3, version19], [pretrained_G14, pretrained_D15, sr2]
+                        )
+                        if_f0_3.change(
+                            change_f0, [if_f0_3, sr2, version19], [f0method8, gpus_rmvpe, pretrained_G14, pretrained_D15]
+                        )
+                        gpus16 = gr.Textbox(
+                            label="GPU สำหรับฝึกสอน (GPUs for Training)", value=gpus, interactive=True
+                        )
+
+                        but3 = gr.Button("🚀 เริ่มฝึกสอนโมเดล (Train Model)", variant="primary")
+                        but4 = gr.Button("📈 ฝึกสอนดัชนีคุณลักษณะ (Train Feature Index)", variant="primary")
+                        but5 = gr.Button("⚡ ฝึกสอนอัตโนมัติแบบครบวงจร (One-Click Training)", variant="primary")
+                        info3 = gr.Textbox(label="สถานะการเทรนโมเดลเต็มระบบ (Full-System Training Console)", value="", lines=10, max_lines=16, elem_classes=["delta-console-box"])
+
+                        but3.click(
+                            click_train,
+                            [
+                                exp_dir1,
+                                sr2,
+                                if_f0_3,
+                                spk_id5,
+                                save_epoch10,
+                                total_epoch11,
+                                batch_size12,
+                                if_save_latest13,
+                                pretrained_G14,
+                                pretrained_D15,
+                                gpus16,
+                                if_cache_gpu17,
+                                if_save_every_weights18,
+                                version19,
+                            ],
+                            info3,
+                            api_name="train_start",
+                        )
+                        but4.click(train_index, [exp_dir1, version19], info3, api_name="train_index")
+                        but5.click(
+                            train1key,
+                            [
+                                exp_dir1,
+                                sr2,
+                                if_f0_3,
+                                trainset_dir4,
+                                spk_id5,
+                                np7,
+                                f0method8,
+                                save_epoch10,
+                                total_epoch11,
+                                batch_size12,
+                                if_save_latest13,
+                                pretrained_G14,
+                                pretrained_D15,
+                                gpus16,
+                                if_cache_gpu17,
+                                if_save_every_weights18,
+                                version19,
+                                gpus_rmvpe,
+                            ],
+                            info3,
+                            api_name="train_start_all",
+                        )
+                        btn_tr_case_std.click(
+                            lambda: ("KochujangAI_v3", "40k", True, "v2", 40, 200, 6, "📋 โหลดเคส A (มาตรฐาน 40k/v2/Batch=6/200 รอบ) เรียบร้อยครับ"),
+                            [],
+                            [exp_dir1, sr2, if_f0_3, version19, save_epoch10, total_epoch11, batch_size12, info3],
+                        )
+                        btn_tr_case_cpu.click(
+                            lambda: ("Andromeda_CPU", "40k", True, "v2", 25, 150, 2, "📋 โหลดเคส B (CPU/DirectML ประหยัดแรม 40k/v2/Batch=2/150 รอบ) เรียบร้อยครับ"),
+                            [],
+                            [exp_dir1, sr2, if_f0_3, version19, save_epoch10, total_epoch11, batch_size12, info3],
+                        )
+                        btn_tr_case_hq.click(
+                            lambda: ("DeltaVocal_48k", "48k", True, "v2", 50, 300, 8, "📋 โหลดเคส C (สตูดิโอ 48k/v2/Batch=8/300 รอบ) เรียบร้อยครับ"),
+                            [],
+                            [exp_dir1, sr2, if_f0_3, version19, save_epoch10, total_epoch11, batch_size12, info3],
+                        )
+
+            with gr.TabItem("การจัดการจุดตรวจสอบ RVC (CKPT Processing)"):
+                with gr.Group():
+                    gr.Markdown("การผสานโมเดล RVC (Model Fusion/Merging)")
+                    with gr.Row():
+                        ckpt_a = gr.Textbox(label="เส้นทางโมเดล A (Model A Path)", value="", interactive=True)
+                        ckpt_b = gr.Textbox(label="เส้นทางโมเดล B (Model B Path)", value="", interactive=True)
+                        alpha_a = gr.Slider(
+                            minimum=0, maximum=1, label="น้ำหนักโมเดล A (Model A Weight)", value=0.5, interactive=True
+                        )
+                    with gr.Row():
+                        sr_ = gr.Radio(
+                            label="อัตราสุ่มตัวอย่าง (Target Sample Rate)", choices=["40k", "48k"], value="40k", interactive=True
+                        )
+                        if_f0_ = gr.Radio(
+                            label="มีระดับเสียงนำทางหรือไม่? (Pitch Guidance?)", choices=["Yes", "No"], value="Yes", interactive=True
+                        )
+                        info__ = gr.Textbox(label="ข้อมูลโมเดล (Model Info)", value="", max_lines=8, interactive=True)
+                        name_to_save0 = gr.Textbox(label="ชื่อบันทึกไฟล์ (Save Name)", value="", max_lines=1, interactive=True)
+                        version_2 = gr.Radio(
+                            label="เวอร์ชันโมเดล (Model Version)", choices=["v1", "v2"], value="v2", interactive=True
+                        )
+                    with gr.Row():
+                        but6 = gr.Button("🔗 ผสานโมเดล (Merge Models)", variant="primary")
+                        info4 = gr.Textbox(label="สถานะการทำงาน (Operation Log)", value="", max_lines=8)
+                    but6.click(
+                        lambda a, b, al, sr_v, f0_v, inf, nm, ver: merge(
+                            _sanitize_path(a), _sanitize_path(b), al, sr_v, f0_v, inf, nm, ver
+                        ),
+                        [ckpt_a, ckpt_b, alpha_a, sr_, if_f0_, info__, name_to_save0, version_2],
+                        info4,
+                        api_name="ckpt_merge",
                     )
 
-            with gr.Group():
+                with gr.Group():
+                    gr.Markdown("แก้ไขข้อมูลโมเดล RVC (Modify Model Information)")
+                    with gr.Row():
+                        ckpt_path0 = gr.Textbox(label="เส้นทางไฟล์โมเดล (Model Path)", value="", interactive=True)
+                        info_ = gr.Textbox(
+                            label="ข้อมูลที่ต้องการปรับปรุง (Info to modify)", value="", max_lines=8, interactive=True
+                        )
+                        name_to_save1 = gr.Textbox(
+                            label="ชื่อไฟล์ใหม่ (New File Name)", value="", max_lines=8, interactive=True
+                        )
+                    with gr.Row():
+                        but7 = gr.Button("💾 บันทึกการแก้ไข (Modify & Save)", variant="primary")
+                        info5 = gr.Textbox(label="สถานะ (Status)", value="", max_lines=8)
+                    but7.click(
+                        lambda p, inf, nm: change_info(_sanitize_path(p), inf, nm),
+                        [ckpt_path0, info_, name_to_save1],
+                        info5,
+                        api_name="ckpt_modify",
+                    )
+
+                with gr.Group():
+                    gr.Markdown("ตรวจสอบข้อมูลโมเดล RVC (View Model Information)")
+                    with gr.Row():
+                        ckpt_path1 = gr.Textbox(label="เส้นทางไฟล์โมเดล (Model Path)", value="", interactive=True)
+                        but8 = gr.Button("🔎 ตรวจสอบ (Check Info)", variant="primary")
+                        info6 = gr.Textbox(label="รายละเอียด (Details)", value="", max_lines=8)
+                    but8.click(
+                        lambda p: show_info(_sanitize_path(p)),
+                        [ckpt_path1],
+                        info6,
+                        api_name="ckpt_show",
+                    )
+
+                with gr.Group():
+                    gr.Markdown("การดึงโมเดลย่อย RVC (Extract Small Model)")
+                    with gr.Row():
+                        ckpt_path2 = gr.Textbox(label="เส้นทางโมเดลหลัก (Large Model Path)", value="", interactive=True)
+                        save_name = gr.Textbox(label="ชื่อบันทึกไฟล์ (Save Name)", value="", interactive=True)
+                        sr__ = gr.Radio(
+                            label="อัตราสุ่มตัวอย่าง (Sample Rate)", choices=["32k", "40k", "48k"], value="40k", interactive=True
+                        )
+                        if_f0__ = gr.Radio(
+                            label="ชี้นำระดับเสียง? (Pitch Guidance?)", choices=["1", "0"], value="1", interactive=True
+                        )
+                        version_1 = gr.Radio(
+                            label="เวอร์ชัน (Version)", choices=["v1", "v2"], value="v2", interactive=True
+                        )
+                        info___ = gr.Textbox(label="ข้อมูลโมเดล (Model Info)", value="", max_lines=8, interactive=True)
+                        but9 = gr.Button("📥 ดึงโมเดล (Extract)", variant="primary")
+                        info7 = gr.Textbox(label="สถานะ (Status)", value="", max_lines=8)
+                        ckpt_path2.change(change_info_, [ckpt_path2], [sr__, if_f0__, version_1])
+                    but9.click(
+                        lambda p, nm, sr_v, f0_v, inf, ver: extract_small_model(
+                            _sanitize_path(p), nm, sr_v, f0_v, inf, ver
+                        ),
+                        [ckpt_path2, save_name, sr__, if_f0__, info___, version_1],
+                        info7,
+                        api_name="ckpt_extract",
+                    )
+
+            with gr.TabItem("ส่งออก ONNX สำหรับ RVC (ONNX Export)"):
+                gr.Markdown("## การแปลงโมเดล RVC เป็นไฟล์ ONNX")
+                gr.Markdown("แปลงไฟล์โมเดล `.pth` ของ RVC เป็น `.onnx` เพื่อนำไปใช้งานภายนอกได้ทันที")
                 with gr.Row():
-                    save_epoch10 = gr.Slider(
-                        minimum=1,
-                        maximum=50,
-                        step=1,
-                        label="ความถี่ในการบันทึก / รอบ (Save Frequency)",
-                        value=session_mgr.get_value("save_epoch10", 40),
-                        interactive=True,
-                    )
-                    total_epoch11 = gr.Slider(
-                        minimum=2,
-                        maximum=1000,
-                        step=1,
-                        label="จำนวนรอบทั้งหมด (Total Epochs)",
-                        value=session_mgr.get_value("total_epoch11", 200),
-                        interactive=True,
-                    )
-                    batch_size12 = gr.Slider(
-                        minimum=1,
-                        maximum=40,
-                        step=1,
-                        label="ขนาดแบทช์ต่อ GPU (Batch Size per GPU)",
-                        value=session_mgr.get_value("batch_size12", default_batch_size),
-                        interactive=True,
-                    )
-                    if_save_latest13 = gr.Radio(
-                        label="บันทึกเฉพาะโมเดลล่าสุด? (Save only latest?)", choices=["Yes", "No"], value="Yes", interactive=True
-                    )
-                    if_cache_gpu17 = gr.Radio(
-                        label="แคชข้อมูลลง VRAM? (Cache to VRAM?)", choices=["Yes", "No"], value="Yes" if if_gpu_ok else "No", interactive=True
-                    )
-                    if_save_every_weights18 = gr.Radio(
-                        label="บันทึกไฟล์น้ำหนักเป็นระยะ? (Save weights periodically?)", choices=["Yes", "No"], value="Yes", interactive=True
-                    )
-
-                _init_ver = session_mgr.get_value("version19", "v2")
-                _init_f0 = session_mgr.get_value("if_f0_3", True)
-                _init_sr = session_mgr.get_value("sr2", "40k")
-                default_g, default_d = get_pretrained_models(
-                    "_v2" if _init_ver == "v2" else "",
-                    "f0" if _init_f0 else "",
-                    _init_sr,
-                )
+                    ckpt_dir = gr.Textbox(label="1. เส้นทางโมเดล RVC (.pth)", value="", interactive=True)
                 with gr.Row():
-                    pretrained_G14 = gr.Textbox(
-                        label="โมเดลพื้นฐาน G (Pretrained G)", value=default_g, interactive=True
-                    )
-                    pretrained_D15 = gr.Textbox(
-                        label="โมเดลพื้นฐาน D (Pretrained D)", value=default_d, interactive=True
-                    )
-
-                    sr2.change(change_sr2, [sr2, if_f0_3, version19], [pretrained_G14, pretrained_D15])
-                    version19.change(
-                        change_version19, [sr2, if_f0_3, version19], [pretrained_G14, pretrained_D15, sr2]
-                    )
-                    if_f0_3.change(
-                        change_f0, [if_f0_3, sr2, version19], [f0method8, gpus_rmvpe, pretrained_G14, pretrained_D15]
-                    )
-                    gpus16 = gr.Textbox(
-                        label="GPU สำหรับฝึกสอน (GPUs for Training)", value=gpus, interactive=True
-                    )
-
-                    but3 = gr.Button("🚀 เริ่มฝึกสอนโมเดล (Train Model)", variant="primary")
-                    but_stop_train = gr.Button("🛑 หยุดการฝึกสอน (Stop Training)", variant="stop")
-                    but4 = gr.Button("📈 ฝึกสอนดัชนีคุณลักษณะ (Train Feature Index)", variant="primary")
-                    but5 = gr.Button("⚡ ฝึกสอนอัตโนมัติแบบครบวงจร (One-Click Training)", variant="primary")
-                    info3 = gr.Textbox(label="สถานะการเทรนโมเดลเต็มระบบ (Full-System Training Console)", value="", lines=10, max_lines=16, elem_classes=["delta-console-box"])
-
-                    but_stop_train.click(
-                        fn=stop_active_training,
-                        inputs=[],
-                        outputs=[info3],
-                        queue=False,
-                    )
-
-                    but3.click(
-                        click_train,
-                        [
-                            exp_dir1,
-                            sr2,
-                            if_f0_3,
-                            spk_id5,
-                            save_epoch10,
-                            total_epoch11,
-                            batch_size12,
-                            if_save_latest13,
-                            pretrained_G14,
-                            pretrained_D15,
-                            gpus16,
-                            if_cache_gpu17,
-                            if_save_every_weights18,
-                            version19,
-                        ],
-                        info3,
-                        api_name="train_start",
-                    )
-                    but4.click(train_index, [exp_dir1, version19], info3, api_name="train_index")
-                    but5.click(
-                        train1key,
-                        [
-                            exp_dir1,
-                            sr2,
-                            if_f0_3,
-                            trainset_dir4,
-                            spk_id5,
-                            np7,
-                            f0method8,
-                            save_epoch10,
-                            total_epoch11,
-                            batch_size12,
-                            if_save_latest13,
-                            pretrained_G14,
-                            pretrained_D15,
-                            gpus16,
-                            if_cache_gpu17,
-                            if_save_every_weights18,
-                            version19,
-                            gpus_rmvpe,
-                        ],
-                        info3,
-                        api_name="train_start_all",
-                    )
-                    btn_tr_case_std.click(
-                        lambda: ("KochujangAI_v3", "40k", True, "v2", 40, 200, 6, "📋 โหลดเคส A (มาตรฐาน 40k/v2/Batch=6/200 รอบ) เรียบร้อยครับ"),
-                        [],
-                        [exp_dir1, sr2, if_f0_3, version19, save_epoch10, total_epoch11, batch_size12, info3],
-                    )
-                    btn_tr_case_cpu.click(
-                        lambda: ("Andromeda_CPU", "40k", True, "v2", 25, 150, 2, "📋 โหลดเคส B (CPU/DirectML ประหยัดแรม 40k/v2/Batch=2/150 รอบ) เรียบร้อยครับ"),
-                        [],
-                        [exp_dir1, sr2, if_f0_3, version19, save_epoch10, total_epoch11, batch_size12, info3],
-                    )
-                    btn_tr_case_hq.click(
-                        lambda: ("DeltaVocal_48k", "48k", True, "v2", 50, 300, 8, "📋 โหลดเคส C (สตูดิโอ 48k/v2/Batch=8/300 รอบ) เรียบร้อยครับ"),
-                        [],
-                        [exp_dir1, sr2, if_f0_3, version19, save_epoch10, total_epoch11, batch_size12, info3],
-                    )
-
-        with gr.TabItem("การจัดการจุดตรวจสอบ RVC (CKPT Processing)"):
-            with gr.Group():
-                gr.Markdown("การผสานโมเดล RVC (Model Fusion/Merging)")
+                    onnx_dir = gr.Textbox(label="2. พาทส่งออกไฟล์ (.onnx)", value="", interactive=True)
                 with gr.Row():
-                    ckpt_a = gr.Textbox(label="เส้นทางโมเดล A (Model A Path)", value="", interactive=True)
-                    ckpt_b = gr.Textbox(label="เส้นทางโมเดล B (Model B Path)", value="", interactive=True)
-                    alpha_a = gr.Slider(
-                        minimum=0, maximum=1, label="น้ำหนักโมเดล A (Model A Weight)", value=0.5, interactive=True
-                    )
+                    infoOnnx = gr.Label(label="สถานะ (Status)")
                 with gr.Row():
-                    sr_ = gr.Radio(
-                        label="อัตราสุ่มตัวอย่าง (Target Sample Rate)", choices=["40k", "48k"], value="40k", interactive=True
-                    )
-                    if_f0_ = gr.Radio(
-                        label="มีระดับเสียงนำทางหรือไม่? (Pitch Guidance?)", choices=["Yes", "No"], value="Yes", interactive=True
-                    )
-                    info__ = gr.Textbox(label="ข้อมูลโมเดล (Model Info)", value="", max_lines=8, interactive=True)
-                    name_to_save0 = gr.Textbox(label="ชื่อบันทึกไฟล์ (Save Name)", value="", max_lines=1, interactive=True)
-                    version_2 = gr.Radio(
-                        label="เวอร์ชันโมเดล (Model Version)", choices=["v1", "v2"], value="v2", interactive=True
-                    )
-                with gr.Row():
-                    but6 = gr.Button("🔗 ผสานโมเดล (Merge Models)", variant="primary")
-                    info4 = gr.Textbox(label="สถานะการทำงาน (Operation Log)", value="", max_lines=8)
-                but6.click(
-                    lambda a, b, al, sr_v, f0_v, inf, nm, ver: merge(
-                        _sanitize_path(a), _sanitize_path(b), al, sr_v, f0_v, inf, nm, ver
-                    ),
-                    [ckpt_a, ckpt_b, alpha_a, sr_, if_f0_, info__, name_to_save0, version_2],
-                    info4,
-                    api_name="ckpt_merge",
-                )
+                    butOnnx = gr.Button("🚀 เริ่มส่งออกโมเดล ONNX (Export Model)", variant="primary")
+                butOnnx.click(export_onnx, [ckpt_dir, onnx_dir], infoOnnx, api_name="export_onnx")
 
-            with gr.Group():
-                gr.Markdown("แก้ไขข้อมูลโมเดล RVC (Modify Model Information)")
-                with gr.Row():
-                    ckpt_path0 = gr.Textbox(label="เส้นทางไฟล์โมเดล (Model Path)", value="", interactive=True)
-                    info_ = gr.Textbox(
-                        label="ข้อมูลที่ต้องการปรับปรุง (Info to modify)", value="", max_lines=8, interactive=True
-                    )
-                    name_to_save1 = gr.Textbox(
-                        label="ชื่อไฟล์ใหม่ (New File Name)", value="", max_lines=8, interactive=True
-                    )
-                with gr.Row():
-                    but7 = gr.Button("💾 บันทึกการแก้ไข (Modify & Save)", variant="primary")
-                    info5 = gr.Textbox(label="สถานะ (Status)", value="", max_lines=8)
-                but7.click(
-                    lambda p, inf, nm: change_info(_sanitize_path(p), inf, nm),
-                    [ckpt_path0, info_, name_to_save1],
-                    info5,
-                    api_name="ckpt_modify",
-                )
+        # กู้คืนข้อมูลที่กรอกชุดล่าสุด + ดึงสถานะงานพื้นหลังทั้งหมดอัตโนมัติเมื่อเปิดหน้าเว็บใหม่
+        def _restore_session_and_jobs():
+            return (
+                _ui_staff_banner(),
+                job_mgr.list_active_jobs_summary(),
+                session_mgr.get_value("input_audio0", ""),
+                session_mgr.get_value("dir_input", ""),
+                session_mgr.get_value("opt_input", os.path.join(now_dir, "opt_rvc")),
+                job_mgr.get_status_text("batch_render"),
+                session_mgr.get_value("ou_vb_name", "DELTA_OpenUtau_VB"),
+                session_mgr.get_value("ou_source_dir", resolve_vb_source_dir(now_dir)),
+                session_mgr.get_value("ou_render_dir", os.path.join(now_dir, "opt", "OpenUtau_Rendered_Audio")),
+                session_mgr.get_value("ou_vb_out_dir", os.path.join(now_dir, "UTAU_Export")),
+                job_mgr.get_status_text("openutau_vb"),
+                session_mgr.get_value("exp_dir1", "RVC_Model"),
+                session_mgr.get_value("trainset_dir4", os.path.join(now_dir, "dataset")),
+            )
 
-            with gr.Group():
-                gr.Markdown("ตรวจสอบข้อมูลโมเดล RVC (View Model Information)")
-                with gr.Row():
-                    ckpt_path1 = gr.Textbox(label="เส้นทางไฟล์โมเดล (Model Path)", value="", interactive=True)
-                    but8 = gr.Button("🔎 ตรวจสอบ (Check Info)", variant="primary")
-                    info6 = gr.Textbox(label="รายละเอียด (Details)", value="", max_lines=8)
-                but8.click(
-                    lambda p: show_info(_sanitize_path(p)),
-                    [ckpt_path1],
-                    info6,
-                    api_name="ckpt_show",
-                )
-
-            with gr.Group():
-                gr.Markdown("การดึงโมเดลย่อย RVC (Extract Small Model)")
-                with gr.Row():
-                    ckpt_path2 = gr.Textbox(label="เส้นทางโมเดลหลัก (Large Model Path)", value="", interactive=True)
-                    save_name = gr.Textbox(label="ชื่อบันทึกไฟล์ (Save Name)", value="", interactive=True)
-                    sr__ = gr.Radio(
-                        label="อัตราสุ่มตัวอย่าง (Sample Rate)", choices=["32k", "40k", "48k"], value="40k", interactive=True
-                    )
-                    if_f0__ = gr.Radio(
-                        label="ชี้นำระดับเสียง? (Pitch Guidance?)", choices=["1", "0"], value="1", interactive=True
-                    )
-                    version_1 = gr.Radio(
-                        label="เวอร์ชัน (Version)", choices=["v1", "v2"], value="v2", interactive=True
-                    )
-                    info___ = gr.Textbox(label="ข้อมูลโมเดล (Model Info)", value="", max_lines=8, interactive=True)
-                    but9 = gr.Button("📥 ดึงโมเดล (Extract)", variant="primary")
-                    info7 = gr.Textbox(label="สถานะ (Status)", value="", max_lines=8)
-                    ckpt_path2.change(change_info_, [ckpt_path2], [sr__, if_f0__, version_1])
-                but9.click(
-                    lambda p, nm, sr_v, f0_v, inf, ver: extract_small_model(
-                        _sanitize_path(p), nm, sr_v, f0_v, inf, ver
-                    ),
-                    [ckpt_path2, save_name, sr__, if_f0__, info___, version_1],
-                    info7,
-                    api_name="ckpt_extract",
-                )
-
-        with gr.TabItem("ส่งออก ONNX สำหรับ RVC (ONNX Export)"):
-            gr.Markdown("## การแปลงโมเดล RVC เป็นไฟล์ ONNX")
-            gr.Markdown("แปลงไฟล์โมเดล `.pth` ของ RVC เป็น `.onnx` เพื่อนำไปใช้งานภายนอกได้ทันที")
-            with gr.Row():
-                ckpt_dir = gr.Textbox(label="1. เส้นทางโมเดล RVC (.pth)", value="", interactive=True)
-            with gr.Row():
-                onnx_dir = gr.Textbox(label="2. พาทส่งออกไฟล์ (.onnx)", value="", interactive=True)
-            with gr.Row():
-                infoOnnx = gr.Label(label="สถานะ (Status)")
-            with gr.Row():
-                butOnnx = gr.Button("🚀 เริ่มส่งออกโมเดล ONNX (Export Model)", variant="primary")
-            butOnnx.click(export_onnx, [ckpt_dir, onnx_dir], infoOnnx, api_name="export_onnx")
-
-    # กู้คืนข้อมูลที่กรอกชุดล่าสุด + ดึงสถานะงานพื้นหลังทั้งหมดอัตโนมัติเมื่อเปิดหน้าเว็บใหม่
-    def _restore_session_and_jobs():
-        return (
-            job_mgr.list_active_jobs_summary(),
-            session_mgr.get_value("input_audio0", ""),
-            session_mgr.get_value("dir_input", ""),
-            session_mgr.get_value("opt_input", os.path.join(now_dir, "opt_rvc")),
-            job_mgr.get_status_text("batch_render"),
-            session_mgr.get_value("ou_vb_name", "DELTA_OpenUtau_VB"),
-            session_mgr.get_value("ou_source_dir", resolve_vb_source_dir(now_dir)),
-            session_mgr.get_value("ou_render_dir", os.path.join(now_dir, "opt", "OpenUtau_Rendered_Audio")),
-            session_mgr.get_value("ou_vb_out_dir", os.path.join(now_dir, "UTAU_Export")),
-            job_mgr.get_status_text("openutau_vb"),
-            session_mgr.get_value("exp_dir1", "RVC_Model"),
-            session_mgr.get_value("trainset_dir4", os.path.join(now_dir, "dataset")),
+        app.load(
+            _restore_session_and_jobs,
+            inputs=[],
+            outputs=[
+                staff_status_bar,
+                global_job_bar,
+                input_audio0,
+                dir_input,
+                opt_input,
+                vc_output3,
+                ou_vb_name,
+                ou_source_dir,
+                ou_render_dir,
+                ou_vb_out_dir,
+                ou_status_box,
+                exp_dir1,
+                trainset_dir4,
+            ],
+            queue=False,
         )
 
-    app.load(
-        _restore_session_and_jobs,
-        inputs=[],
-        outputs=[
-            global_job_bar,
-            input_audio0,
-            dir_input,
-            opt_input,
-            vc_output3,
-            ou_vb_name,
-            ou_source_dir,
-            ou_render_dir,
-            ou_vb_out_dir,
-            ou_status_box,
-            exp_dir1,
-            trainset_dir4,
-        ],
-        queue=False,
-    )
 
+    return app
+
+
+def _launch_standalone_ui():
+    """เปิดหน้า UI แบบ Standalone (ใช้เฉพาะกรณีไม่มี staff.py หรือระบุ --standalone-ui)"""
+    app = build_ui(_staff_hub)
     try:
         queued_app = app.queue(default_concurrency_limit=8, max_size=64)
     except TypeError:
@@ -2513,7 +2574,7 @@ with gr.Blocks(title="DELTA RVC Studio (Thai RVC Master v4.8)", css=custom_theme
                 queued_app = app.queue()
 
     target_port = _find_available_port(int(getattr(config, "listen_port", 9378) or 9378))
-    logger.info(f"[INF] Launching RVC WebUI v4.8 on port {target_port}...")
+    logger.info(f"[INF] Launching RVC WebUI v6.0 (Standalone) on port {target_port}...")
 
     if config.iscolab:
         queued_app.launch(share=True)
@@ -2537,3 +2598,13 @@ with gr.Blocks(title="DELTA RVC Studio (Thai RVC Master v4.8)", css=custom_theme
                 )
             else:
                 raise e
+
+
+if __name__ == "__main__":
+    staff_py_path = os.path.join(now_dir, "staff.py")
+    if "--standalone-ui" not in sys.argv and os.path.isfile(staff_py_path):
+        logger.info("[INF] Found staff.py — delegating server startup to Staff Backend Hub (use --standalone-ui to bypass).")
+        import staff as _staff_launcher
+        _staff_launcher.main()
+    else:
+        _launch_standalone_ui()

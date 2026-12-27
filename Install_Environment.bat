@@ -11,8 +11,8 @@ color 0B
 rem ==============================================================================
 rem FILE IDENTITY CARD
 rem File Name   : Install_Environment.bat
-rem Version     : 1.2
-rem Placement   : E:\Thai-RVC-WebUI-Program-Version-1.01.01\Auto_Install_Env.bat
+rem Version     : 1.3
+rem Placement   : Install_Environment.bat (Project Root Directory)
 rem Function    : Installs missing global tools if needed and configures all
 rem               Python dependencies directly into embedded runtime\python.exe.
 rem Credits     : Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
@@ -23,18 +23,11 @@ set "PYTHONHOME="
 set "PYTHONPATH="
 set "PYTHONNOUSERSITE=1"
 
-set "DEFAULT_ROOT=E:\Thai-RVC-WebUI-Program-Version-1.01.01"
 set "SCRIPT_DIR=%~dp0"
 if "%SCRIPT_DIR:~-1%"=="\" set "SCRIPT_DIR=%SCRIPT_DIR:~0,-1%"
 
 set "PROJECT_ROOT=%~1"
-if not defined PROJECT_ROOT (
-    if exist "%SCRIPT_DIR%\runtime\python.exe" (
-        set "PROJECT_ROOT=%SCRIPT_DIR%"
-    ) else (
-        set "PROJECT_ROOT=%DEFAULT_ROOT%"
-    )
-)
+if not defined PROJECT_ROOT set "PROJECT_ROOT=%SCRIPT_DIR%"
 set "PROJECT_ROOT=%PROJECT_ROOT:"=%"
 if "%PROJECT_ROOT:~-1%"=="\" set "PROJECT_ROOT=%PROJECT_ROOT:~0,-1%"
 
@@ -47,10 +40,12 @@ cd /d "%PROJECT_ROOT%" || (
 
 set "RUNTIME_DIR=%PROJECT_ROOT%\runtime"
 set "PY_EXEC=%RUNTIME_DIR%\python.exe"
-set "PIP_ARGS=--disable-pip-version-check --no-input --retries 5 --timeout 120 --prefer-binary --upgrade-strategy only-if-needed"
+set "PATH=%RUNTIME_DIR%\bin;%PROJECT_ROOT%;%RUNTIME_DIR%;%RUNTIME_DIR%\Scripts;%PATH%"
+set "PIP_WARN_SCRIPT_LOCATION=0"
+set "PIP_ARGS=--disable-pip-version-check --no-warn-script-location --no-input --retries 5 --timeout 120 --prefer-binary --upgrade-strategy only-if-needed"
 
 echo ===============================================================
-echo   DELTA SYNTH - RVC Environment Auto Installer (v1.2)
+echo   DELTA SYNTH - RVC Environment Auto Installer (v1.5)
 echo ===============================================================
 echo [INFO] Target Directory : %PROJECT_ROOT%
 echo.
@@ -73,9 +68,9 @@ if not exist "%PY_EXEC%" (
 
 "%PY_EXEC%" -m pip --version >nul 2>&1
 if errorlevel 1 (
-    "%PY_EXEC%" -m ensurepip --upgrade >nul 2>&1
+    "%PY_EXEC%" -m ensurepip --upgrade >>"%LOG_FILE%" 2>&1
 )
-"%PY_EXEC%" -m pip install "pip<24.1" "setuptools<70.0.0" wheel --disable-pip-version-check --no-input
+"%PY_EXEC%" -m pip install "pip>=24.0,<25.0" "setuptools>=77.0.3,<81" "wheel>=0.45.0,<0.46" "backports.tarfile>=1.2.0" %PIP_ARGS% >>"%LOG_FILE%" 2>&1
 
 echo [65%%] Installing hardware-matched PyTorch into runtime...
 "%PY_EXEC%" -c "import torch, torchaudio" >nul 2>&1
@@ -83,10 +78,10 @@ if errorlevel 1 (
     where nvidia-smi >nul 2>&1
     if not errorlevel 1 (
         echo [INFO] NVIDIA GPU detected. Installing PyTorch CUDA 11.8...
-        "%PY_EXEC%" -m pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu118 %PIP_ARGS%
+        "%PY_EXEC%" -m pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu118 %PIP_ARGS% >>"%LOG_FILE%" 2>&1
     ) else (
         echo [INFO] Standard/AMD/CPU hardware detected. Installing PyTorch...
-        "%PY_EXEC%" -m pip install torch torchvision torchaudio %PIP_ARGS%
+        "%PY_EXEC%" -m pip install torch torchvision torchaudio %PIP_ARGS% >>"%LOG_FILE%" 2>&1
     )
 ) else (
     echo [INFO] PyTorch is already installed in runtime.
@@ -94,11 +89,12 @@ if errorlevel 1 (
 
 echo [85%%] Installing requirements.txt and RVC core packages into runtime...
 if exist "%PROJECT_ROOT%\requirements.txt" (
-    "%PY_EXEC%" -m pip install -r "%PROJECT_ROOT%\requirements.txt" %PIP_ARGS%
+    "%PY_EXEC%" -m pip install -r "%PROJECT_ROOT%\requirements.txt" %PIP_ARGS% >>"%LOG_FILE%" 2>&1
 ) else (
     echo [WARN] requirements.txt not found.
 )
-"%PY_EXEC%" -m pip install "numpy>=1.23.5,<2.0.0" "av>=12.0.0,<16" "gradio_client==0.2.7" "pydantic>=1.10.17,<2.0.0" "packaging>=20.0,<25.0" %PIP_ARGS%
+"%PY_EXEC%" -m pip install "numpy==1.26.4" "ml_dtypes>=0.5.4,<0.6.0" "av>=12.0.0,<16" "gradio_client==0.2.7" "pydantic>=1.10.17,<2.0.0" "packaging>=24.0,<25.0" "httpx>=0.27.0,<0.28.0" "h11>=0.16.0" %PIP_ARGS% >>"%LOG_FILE%" 2>&1
+>>"%LOG_FILE%" echo [DONE] %date% %time% - Install_Environment.bat (v1.3) completed.
 
 color 0A
 echo.

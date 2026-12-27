@@ -151,3 +151,11 @@ Replace bracketed placeholders with exact verified commands for the active proje
   4. `[Verification Method]` — Exact build/lint/test/log commands run and real results.
   5. `[Compatibility]` — Impact on API, config, data format, and workflow.
   6. `[Residual Risks]` — Known risks or `none known`.
+
+---
+
+# 21. มาตรฐานการสร้างและจัดเก็บไฟล์ดัชนี FAISS (`.index`) — มีผลบังคับตั้งแต่ 27/12/2569 BE
+
+1. **ตั้งชื่อไฟล์ `.index` ให้ตรงกับชื่อไฟล์โมเดล `.pth` เสมอ:** ทุกครั้งที่สร้างไฟล์ดัชนี `.index` ให้ใช้ชื่อไฟล์ `<model_name>.index` ที่ตรงกับสเต็มชื่อไฟล์ `<model_name>.pth` 100% (รวมตัวพิมพ์ใหญ่-เล็ก)
+2. **จัดเก็บไฟล์ `.index` ไว้ใน `assets/indices/` เสมอ:** นำไฟล์ `.index` ที่สร้างแล้วไปวางเก็บภายใน `assets/indices/` (`E:\Thai_RVC_WebUI\Thai_RVC_WebUI\assets\indices`) โดยใช้การเขียนแบบ Atomic Write (`.tmp` → `os.replace`)
+3. **ยกเลิกการวางไฟล์ `.index` ในโฟลเดอร์ `logs/`:** ห้ามเขียนหรือวางไฟล์ `trained_IVF*.index` หรือ `added_IVF*.index` ลงใน `logs/` อีกต่อไป และให้ระบบค้นหาดัชนีสแกนเฉพาะ `assets/indices/` เท่านั้น

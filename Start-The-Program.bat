@@ -1,8 +1,8 @@
 @echo off
 REM ==============================================================================
-REM 1. Date     : 20/12/2569 BE (20 December 2026 CE)
+REM 1. Date     : 27/12/2569 BE (27 December 2026 CE)
 REM 2. File     : Start-The-Program.bat
-REM 3. Version  : 3.1
+REM 3. Version  : 3.2
 REM 4. Credits  : Made And Checked By DELTA SYNTH [Patiphat Wongyai] & All Code Agentic AI Engine
 REM               Original by "RVC-Project"
 REM 5. Location : Start-The-Program.bat (Project Root Directory)
@@ -14,9 +14,12 @@ REM            Install-File.bat, pass ROOT_DIR via env to Python repair snippet
 REM            (quote-safe), guard empty PTH_FILE, and log startup/fatal events.
 REM    - v3.1: Align quick-repair with Install-File.bat v2.5: clean ~* leftovers
 REM            and hollow/no-RECORD dist-info, repair broken pip via ensurepip,
-REM            upgrade setuptools pin to >=77.0.3,<81 + backports.tarfile (fixes
-REM            torch 2.14.1 conflict and No module named 'backports'), and remove
-REM            hard httpx==0.24.1 pin (fixes httpcore2 h11>=0.16 conflict).
+REM            upgrade setuptools pin to >=77.0.3,<81 + backports.tarfile, and
+REM            remove hard httpx==0.24.1 pin.
+REM    - v3.2: Boot separated Staff Backend Hub (staff.py) as primary server &
+REM            tool coordinator on Port 9378 (with /staff live status dashboard,
+REM            Program.py live Hot-Reload without server restart, and DiffSinger
+REM            AI Dual-Server companion on Port 20320); keep Program.py fallback.
 REM ==============================================================================
 
 setlocal EnableExtensions DisableDelayedExpansion
@@ -26,12 +29,12 @@ set "ROOT_DIR=%~dp0"
 if "%ROOT_DIR:~-1%"=="\" set "ROOT_DIR=%ROOT_DIR:~0,-1%"
 cd /d "%ROOT_DIR%"
 
-title DELTA SYNTH - RVC WebUI Server (Port 9378)
+title DELTA SYNTH - Staff Backend Hub (Port 9378) + DiffSinger AI Companion (Port 20320)
 
 if not exist "%ROOT_DIR%\logs" mkdir "%ROOT_DIR%\logs" >nul 2>&1
 if not exist "%ROOT_DIR%\logs\session_backups" mkdir "%ROOT_DIR%\logs\session_backups" >nul 2>&1
 set "LOG_FILE=%ROOT_DIR%\logs\start_the_program.log"
->>"%LOG_FILE%" echo [START] %date% %time% - Launching Start-The-Program.bat (v3.1)
+>>"%LOG_FILE%" echo [START] %date% %time% - Launching Start-The-Program.bat (v3.2)
 
 set "PYTHONHOME="
 set "PYTHONPATH="
@@ -56,13 +59,16 @@ if not defined PTH_FILE if exist "%ROOT_DIR%\runtime\python312._pth" (
     set "PTH_FILE=%ROOT_DIR%\runtime\python312._pth"
     set "PTH_ZIP=python312.zip"
 )
+set "STAFF_PY=%ROOT_DIR%\staff.py"
 set "PROGRAM_PY=%ROOT_DIR%\Program.py"
 set "INSTALLER_BAT=%ROOT_DIR%\Install-File.bat"
 set "RVC_PORT=9378"
+set "DIFFSINGER_PORT=20320"
 
 echo =====================================================================
-echo   Starting DELTA SYNTH RVC WebUI Server (v3.1)...
-echo   High-Performance Mode ^| All-Day Persistent Session
+echo   Starting DELTA SYNTH Staff Backend Hub + RVC WebUI (v3.2)...
+echo   Decoupled Server (staff.py) ^| Hot-Reload UI (Program.py)
+echo   Dual-Server Ready: RVC :%RVC_PORT% + DiffSinger AI :%DIFFSINGER_PORT%
 echo =====================================================================
 echo [INFO] Project Directory: "%ROOT_DIR%"
 
@@ -79,7 +85,7 @@ if not exist "%PYTHON_EXE%" (
 
 if not exist "%PROGRAM_PY%" (
     color 0C
-    echo [FATAL] Core server file not found: "%PROGRAM_PY%"
+    echo [FATAL] WebUI module not found: "%PROGRAM_PY%"
     >>"%LOG_FILE%" echo [FATAL] %date% %time% - Missing "%PROGRAM_PY%"
     echo.
     pause
@@ -123,13 +129,25 @@ if errorlevel 1 (
     echo [OK] Quick repair succeeded!
 )
 
-echo [INFO] Core Files Validated. Booting Server on Port: %RVC_PORT%...
-echo [INFO] The WebUI will be available at: http://localhost:%RVC_PORT%
-echo =====================================================================
-echo.
->>"%LOG_FILE%" echo [LAUNCH] %date% %time% - Starting RVC Server on port %RVC_PORT%...
+if exist "%STAFF_PY%" (
+    echo [INFO] Core Files Validated. Booting Staff Backend Hub on Port: %RVC_PORT%...
+    echo [INFO] RVC WebUI            : http://127.0.0.1:%RVC_PORT%
+    echo [INFO] Staff Status Hub     : http://127.0.0.1:%RVC_PORT%/staff
+    echo [INFO] DiffSinger Companion : http://127.0.0.1:%DIFFSINGER_PORT%
+    echo [INFO] Live Hot-Reload      : Edit Program.py anytime without restarting server!
+    echo =====================================================================
+    echo.
+    >>"%LOG_FILE%" echo [LAUNCH] %date% %time% - Starting staff.py Backend Hub on port %RVC_PORT%...
+    "%PYTHON_EXE%" -u "%STAFF_PY%" --port %RVC_PORT% %*
+) else (
+    echo [WARNING] staff.py not found. Falling back to standalone Program.py...
+    echo [INFO] RVC WebUI will be available at: http://127.0.0.1:%RVC_PORT%
+    echo =====================================================================
+    echo.
+    >>"%LOG_FILE%" echo [LAUNCH] %date% %time% - Fallback starting Program.py on port %RVC_PORT%...
+    "%PYTHON_EXE%" -u "%PROGRAM_PY%" --port %RVC_PORT% %*
+)
 
-"%PYTHON_EXE%" -u "%PROGRAM_PY%" --port %RVC_PORT% %*
 set "EXIT_CODE=%errorlevel%"
 >>"%LOG_FILE%" echo [EXIT] %date% %time% - Exited with code %EXIT_CODE%
 

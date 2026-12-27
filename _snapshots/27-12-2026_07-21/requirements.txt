@@ -1,0 +1,140 @@
+# ==============================================================================
+# 1. Date     : 27/12/2569 BE (27 December 2026 CE)
+# 2. File     : requirements.txt
+# 3. Version  : 3.2 (Unified 3+2 Master Manifest: CPU / Multi-GPU / PCIe-USB Riser)
+# 4. Credits  : Made And Checked By DELTA SYNTH [ Patiphat Wongyai ] & All Code Agentic AI Engine
+#               [ Original by RVC-Project & Thai-Fix-DiffSinger Project ]
+# 5. Location : requirements.txt (Project Root Directory)
+# 6. Changes  :
+#    - [v3.2] Added Multi-Backend Hardware Support notes & detection utilities
+#             (psutil, py-cpuinfo, wmi on Windows, GPUtil) for direct CPU,
+#             NVIDIA CUDA, AMD DirectML/ROCm, Intel DirectML/OpenVINO, and GPUs
+#             attached via PCIe Riser / USB 3.0 on desktop or laptop motherboards.
+#    - [v3.1] Switched default ONNX backend to standard CPU 'onnxruntime>=1.18.0'.
+#    - [v3.0] Merged all 5 manifests (requirements.txt, requirements_core.txt,
+#             requirements-amd.txt, DiffSinger/requirements.txt, requirements-onnx.txt).
+# ==============================================================================
+
+--index-url https://pypi.org/simple
+
+# --- 1. Core Packaging & Runtime Compatibility ---
+setuptools>=77.0.3,<81
+wheel>=0.45.0,<0.46
+packaging>=24.0,<25.0
+backports.tarfile>=1.2.0
+Cython
+
+# --- 2. Numerical, Scientific & Vector Index ---
+numpy==1.26.4
+# Pin ml_dtypes<0.6 so onnx never pulls numpy>=2.0 (incompatible with numba/RVC)
+ml_dtypes>=0.5.4,<0.6.0
+scipy>=1.11.4,<2.0.0
+numba>=0.59.0; python_version >= "3.12"
+numba>=0.56.4; python_version < "3.12"
+llvmlite>=0.42.0; python_version >= "3.12"
+llvmlite>=0.39.0; python_version < "3.12"
+faiss-cpu>=1.8.0; python_version >= "3.12"
+faiss-cpu>=1.7.3; python_version < "3.12"
+scikit-learn>=1.3.0,<2.0.0
+einops>=0.7.0,<1.0.0
+sympy>=1.12.0
+
+# --- 3. Audio, Media & Pitch Extraction (RVC & DiffSinger Shared) ---
+av>=12.0.0,<16
+ffmpeg-python>=0.2.0,<1.0.0
+ffmpy>=0.3.1
+librosa>=0.10.0,<0.11.0
+soundfile>=0.12.1,<1.0.0
+pydub>=0.25.1
+audioread
+resampy>=0.4.2
+praat-parselmouth>=0.4.3
+pyworld-prebuilt>=0.3.4
+torchcrepe==0.0.20
+torchfcpe>=0.0.4,<0.1.0
+sounddevice>=0.4.6,<1.0.0
+webrtcvad-wheels
+
+# --- 4. RVC WebUI, HTTP, API & Desktop GUI Layer ---
+gradio==3.34.0
+gradio-client==0.2.7
+httpx>=0.27.0,<0.28.0
+h11>=0.16.0
+anyio>=3.6.2,<4.0.0
+pydantic>=1.10.17,<2.0.0
+fastapi>=0.95.0,<0.112.0
+uvicorn>=0.21.1
+websockets>=10.4,<13.0
+Jinja2>=3.1.2
+Werkzeug>=2.2.3
+tornado>=6.1
+altair>=4.2.0,<5.0.0
+Markdown
+markdown-it-py>=2.2.0,<3.0.0
+mdit-py-plugins>=0.3.3,<0.4.0
+uc-micro-py>=1.0.1
+pyparsing>=3.0.9,<3.2.0
+requests
+FreeSimpleGUI>=5.1.0,<5.2
+customtkinter>=5.2.0
+CTkToolTip>=0.8
+CTkListbox>=1.4
+CTkMessagebox>=2.5
+plyer
+
+# --- 5. DiffSinger AI, Fairseq, Hydra & Transformers ---
+# (fairseq==0.12.2 wheel is managed separately if needed by RVC v1/v2)
+antlr4-python3-runtime==4.9.3
+omegaconf==2.3.0
+hydra-core>=1.3.2
+lightning>=2.2.0,<2.5.0
+torchmetrics>=1.2.0
+transformers>=4.40.0,<4.50.0
+local-attention>=1.9.0,<2.0.0
+g2p-en
+bitarray
+sacrebleu
+portalocker
+regex
+h5py>=3.10.0
+tensorboard>=2.15.0
+tensorboardX
+# ezlocalizr (handled by built-in YAML fallback in difftrainer.py; not on PyPI)
+
+# --- 6. ONNX Export, Multi-GPU & PCIe/USB 3.0 Hardware Detection ---
+onnx>=1.16.0
+onnxscript>=0.1.0
+# Default universal CPU backend (works on all CPUs, laptops, and fallback modes)
+onnxruntime>=1.18.0
+# Optional GPU Execution Providers (install ONLY ONE via update_runtime.bat to avoid conflicts):
+# onnxruntime-directml   # Windows AMD Radeon (incl. RX 550 / Riser / USB 3.0) & Intel/NVIDIA DX12
+# onnxruntime-gpu        # NVIDIA CUDA GPUs (Desktop / PCIe Riser / Laptop / eGPU)
+# onnxruntime-openvino   # Intel Arc / Iris Xe / UHD Integrated & PCIe GPUs
+# onnxsim>=0.4.33        # Install pre-built wheel separately to avoid sdist crash
+
+# Hardware & PCIe/USB Device Diagnostics (CPU, GPU, Motherboard, Riser/eGPU detection)
+psutil>=5.9.0
+py-cpuinfo>=9.0.0
+GPUtil>=1.4.0
+wmi>=1.5.1; platform_system == "Windows"
+pywin32>=306; platform_system == "Windows"
+
+# --- 7. Visualization, Configuration & System Utilities ---
+joblib>=1.2.0
+json5
+matplotlib>=3.8.2,<4.0.0
+matplotlib-inline>=0.1.3
+Pillow>=9.1.1
+networkx>=3.2.0,<4.0.0
+opencv-python-headless>=4.10.0,<5.0.0
+tqdm>=4.66.0,<5.0.0
+tabulate>=0.8.10
+PyYAML>=6.0.1,<7.0
+pyasn1>=0.4.8
+pyasn1-modules>=0.2.8
+fsspec>=2022.11.0
+absl-py>=1.2.0
+colorama>=0.4.5
+coloredlogs>=15.0,<16.0
+python-dotenv>=1.0.0
+click

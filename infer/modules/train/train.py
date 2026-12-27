@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # ==============================================================================
-# 1. Date     : 22/12/2569 BE (22 December 2026 CE)
+# 1. Date     : 18/12/2569 BE (18 December 2026 CE)
 # 2. File     : train.py
-# 3. Version  : 3.6
+# 3. Version  : 3.4
 # 4. Credits  : Made And Checked By DELTA SYNTH & Gemini AI
 #               Original by RVC-Project
 # 5. Location : infer\modules\train\train.py
@@ -15,11 +15,6 @@
 #    - v3.3: Guard 0-batch DataLoader / bucket filtering, fix stuck FP16 GradScaler on NaN
 #            discriminator loss, auto-fallback to FP32 if an entire epoch skips all batches,
 #            and show concise dataset/batch/step counts on startup and Epoch lines.
-#    - v3.5: Align training dynamics with original RVC-Project (commons.clip_grad_value_ instead of
-#            max_norm=10.0, respect warmup_epochs=0, safe min_frames bucket boundaries >= segment_size/hop,
-#            and FP32 mel L1 loss calculation).
-#    - v3.6: Match All RVC Original Code.md: disable cudnn.benchmark for variable-length audio
-#            batches (prevents VRAM bloat/stalls) and restore TensorBoard scalar loss logging.
 # ==============================================================================
 
 import ctypes
@@ -243,9 +238,8 @@ def _create_train_loader(hps, rank, n_gpus, log=None):
         )
 
     effective_bs = min(int(hps.train.batch_size), max(1, len(train_dataset) // max(1, n_gpus)))
-    min_frames = max(32, int(hps.train.segment_size) // max(1, int(hps.data.hop_length)))
     bucket_boundaries = [
-        min_frames, 300, 400, 500, 600, 700, 800, 900, 1000, 1600, 2400, 4000
+        16, 32, 64, 100, 150, 200, 300, 400, 500, 600, 700, 800, 900, 1200, 1600, 2400, 4000
     ]
     train_sampler = DistributedBucketSampler(
         train_dataset,
@@ -291,7 +285,7 @@ def main():
 
     if torch.cuda.is_available():
         torch.backends.cudnn.deterministic = False
-        torch.backends.cudnn.benchmark = False
+        torch.backends.cudnn.benchmark = True
 
     n_gpus = len(hps.gpus.split("-"))
     if not torch.cuda.is_available():
@@ -475,8 +469,7 @@ def run(rank, n_gpus, hps, logger: logging.Logger = None):
         device=device,
     )
 
-    warmup_epochs = int(getattr(hps.train, "warmup_epochs", 0) or 0)
-    warmup_steps = (warmup_epochs * len(train_loader)) if (is_fresh_start and warmup_epochs > 0) else 0
+    warmup_steps = min(40, max(10, len(train_loader) * 2)) if is_fresh_start else 0
     quality_tracker = {
         "best_mel_ema": float("inf"),
         "current_mel_ema": None,
@@ -686,13 +679,13 @@ def train_and_evaluate(
         optim_d.zero_grad(set_to_none=True)
         scaler.scale(loss_disc).backward()
         scaler.unscale_(optim_d)
-        grad_norm_d = commons.clip_grad_value_(net_d.parameters(), None)
+        torch.nn.utils.clip_grad_norm_(net_d.parameters(), max_norm=10.0)
         scaler.step(optim_d)
 
         with autocast(enabled=hps.train.fp16_run):
             y_d_hat_r, y_d_hat_g, fmap_r, fmap_g = net_d(wave, y_hat)
             with autocast(enabled=False):
-                loss_mel = F.l1_loss(y_mel.float(), y_hat_mel.float()) * hps.train.c_mel
+                loss_mel = F.l1_loss(y_mel, y_hat_mel) * hps.train.c_mel
                 loss_kl = losses.kl_loss(z_p, logs_q, m_p, logs_p, z_mask) * hps.train.c_kl
                 loss_fm = losses.feature_loss(fmap_r, fmap_g)
                 loss_gen, losses_gen = losses.generator_loss(y_d_hat_g)
@@ -708,31 +701,13 @@ def train_and_evaluate(
         optim_g.zero_grad(set_to_none=True)
         scaler.scale(loss_gen_all).backward()
         scaler.unscale_(optim_g)
-        grad_norm_g = commons.clip_grad_value_(net_g.parameters(), None)
+        torch.nn.utils.clip_grad_norm_(net_g.parameters(), max_norm=10.0)
         scaler.step(optim_g)
         scaler.update()
 
         mel_val = float(loss_mel.item())
         epoch_mel_sum += mel_val
         epoch_valid_steps += 1
-
-        if rank == 0 and writer is not None and (global_step % max(1, int(hps.train.log_interval)) == 0):
-            lr_now = float(optim_g.param_groups[0]["lr"])
-            utils.summarize(
-                writer=writer,
-                global_step=global_step,
-                scalars={
-                    "loss/g/total": float(loss_gen_all.item()),
-                    "loss/d/total": float(loss_disc.item()),
-                    "loss/g/fm": float(loss_fm.item()),
-                    "loss/g/mel": min(75.0, mel_val),
-                    "loss/g/kl": min(9.0, float(loss_kl.item())),
-                    "learning_rate": lr_now,
-                    "grad_norm_d": float(grad_norm_d),
-                    "grad_norm_g": float(grad_norm_g),
-                },
-            )
-
         global_step += 1
 
         if rank == 0:

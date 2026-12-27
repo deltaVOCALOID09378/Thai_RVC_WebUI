@@ -3,11 +3,11 @@
 # File: rvc_train_utils.py
 # Path: infer\modules\train\rvc_train_utils.py
 # Description: RVC WebUI Core Module / โมดูลหลัก RVC WebUI
-# Version: 2.2
+# Version: 2.1
 # Made And Checked By DELTA SYNTH & Gemini AI
 # [ Original by "RVC-Project" ]
 # ==============================================================================
-# Date: 22/12/2569 BE (22 December 2026 CE)
+# Date: 20/12/2569 BE (20 December 2026 CE)
 # Changes:
 #   - v1.4: DeviceHelper, GpuDataCache, CheckpointHelper, and safe pretrained loader.
 #   - v1.6: Add atomic checkpoint saving, VRAM auto-guard for GpuDataCache, and
@@ -24,8 +24,6 @@
 #           recovery in MuteDatasetHelper when filelist.txt only has mute entries
 #           but valid audio/feature/f0 pairs exist on disk, plus exact folder-count
 #           and v1/v2 mismatch diagnostics when genuinely missing.
-#   - v2.2: Write auto-created logs/mute WAVs as float32 to match All RVC Original Code.md
-#           and preprocess.py v3.5.
 
 from __future__ import annotations
 
@@ -145,13 +143,13 @@ class MuteDatasetHelper:
             is_mute_entry = "/logs/mute/" in norm_wav or norm_wav.startswith("logs/mute/")
 
             if is_mute_entry:
-                # ตรวจสอบและสร้างไฟล์ WAV เงียบแบบ float32 ตามมาตรฐาน RVC ต้นฉบับแยกอิสระ
+                # ตรวจสอบและสร้างไฟล์ WAV เงียบแบบ 16-bit PCM (int16) แยกอิสระ
                 if not os.path.isfile(wav_path):
                     os.makedirs(os.path.dirname(wav_path), exist_ok=True)
                     wavfile.write(
                         wav_path,
                         int(sampling_rate),
-                        np.zeros(num_samples, dtype=np.float32),
+                        np.zeros(num_samples, dtype=np.int16),
                     )
                     created_files += 1
 

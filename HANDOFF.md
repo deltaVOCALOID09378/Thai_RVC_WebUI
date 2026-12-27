@@ -68,18 +68,14 @@
 - **จุดที่ผู้รับช่วงต่อต้องระวัง:** ห้ามแตะ `runtime/` และคงการไล่ค่า `next_pts` ใน `audio.py` เพื่อไม่ให้คำเตือน `libav.f32le` กลับมา
 - **บันทึกอ้างอิง:** `history/21-12-2026_11-44.น.md`
 
-## สถานะส่งต่องาน — 22-12-2026 เวลา 18:58 น.
-- **งานที่เสร็จในรอบนี้:** แก้ไขต้นเหตุวิกฤตที่ทำให้การฝึกสอน RVC ทำงานผิดพลาดและเสียงไม่เหมือนต้นฉบับครบทั้ง 5 ไฟล์ (`infer/lib/train/utils.py` v1.7 แก้สเกล `int16` 32,768 เท่าใน `load_wav_to_torch`, `infer/lib/train/data_utils.py` v1.5 ตรวจจับและสร้างแคช `.spec.pt` ที่เพี้ยนใหม่อัตโนมัติ, `infer/modules/train/train.py` v3.5 คืนค่า `commons.clip_grad_value_` / ยกเลิก artificial warmup / แก้ `bucket_boundaries` / FP32 mel loss, `infer/modules/train/preprocess.py` v3.4 คืนค่า soft peak normalization แบบ RVC ต้นฉบับ, `Program.py` v5.5 ป้องกันโปรเซสเทรนซ้อนทับ + ปุ่ม Stop Training + ซิงก์ `config.json` + แก้ log ซ้ำ 2 รอบ) พร้อม Snapshot ที่ `_snapshots/22-12-2026_18-53/`
-- **สถานะระบบ:** พร้อมใช้งานเต็มรูปแบบ (ผ่าน `ast.parse`, `py_compile`, Unit Test `int16`/`float32`/stereo และทดสอบกับไฟล์จริง `logs/AndromedaAI_v3_Clean/0_gt_wavs/0_0.wav` ครบถ้วน)
-- **งานค้างหรือเรื่องที่ต้องตัดสินใจ:**
-  - ทดลองกดฝึกสอนโมเดลใหม่และสังเกตค่า `mel=` ใน `train.log` (ควรลดจาก ~358 ลงมาอยู่ระดับปกติ ~18–35)
-  - ตัดสินใจว่าจะเก็บหรือลบไฟล์อ้างอิง `infer/modules/train/train2.py`
-- **จุดที่ผู้รับช่วงต่อต้องระวัง:** ห้ามแตะ `runtime/` และคงการปรับสเกล PCM จำนวนเต็มใน `load_wav_to_torch()` รวมถึงตัวตรวจ `_is_valid_cached_spec()` ไว้เสมอ
-- **บันทึกอ้างอิง:** `history/22-12-2026_18-58.น.md`
+## สถานะส่งต่องาน — 23-12-2026 เวลา 16:47 น.
+- **งานที่เสร็จในรอบนี้:** แก้ไข Error `asyncio` `_ProactorBasePipeTransport._call_connection_lost` (`ConnectionResetError: [WinError 10054]`) บน Windows ใน `Program.py` (v5.5) ด้วย `WindowsSelectorEventLoopPolicy()` + teardown guard และอัปเดต `Update_From_Drive.bat` (v1.7.3)
+- **สถานะระบบ:** พร้อมใช้งานเต็มรูปแบบ
+- **บันทึกอ้างอิง:** `history/23-12-2026_16-47.น.md`
 
-## สถานะส่งต่องาน — 22-12-2026 เวลา 19:48 น.
-- **งานที่เสร็จในรอบนี้:** นำตรรกะต้นฉบับจาก `All RVC Original Code.md` มาปรับใช้แบบ 1:1 กับไฟล์หลักระบบฝึกสอนทั้ง 3 ไฟล์ (`infer/modules/train/preprocess.py` v3.5 เขียน `float32` WAV + `load_audio` ตรง + `butter(5, 48Hz)` + Slicer `-42dB/1500/400/15/500`, `infer/modules/train/train.py` v3.6 ปิด `cudnn.benchmark=False` + คืนค่า TensorBoard scalar logging, `infer/modules/train/rvc_train_utils.py` v2.2 สร้าง `logs/mute` เป็น `float32`) พร้อม Snapshot ที่ `_snapshots/22-12-2026_19-47/`
-- **สถานะระบบ:** พร้อมใช้งานเต็มรูปแบบ (ผ่าน `ast.parse`, `py_compile`, และ `PREPROCESS_RVC_PARITY_OK: dtype=float32, peak=0.7375`)
-- **งานค้างหรือเรื่องที่ต้องตัดสินใจ:** ทดลองรัน Preprocess -> Extract -> Train บนชุดข้อมูลจริงเพื่อยืนยันคุณภาพเสียง
-- **จุดที่ผู้รับช่วงต่อต้องระวัง:** ห้ามแตะ `runtime/` และคง `load_wav_to_torch()` v1.7 เพื่อรองรับทั้งชุดข้อมูล `float32` ใหม่และ `int16` เดิม
-- **บันทึกอ้างอิง:** `history/22-12-2026_19-48.น.md`
+## สถานะล่าสุด (27-12-2026 19:30 น.)
+- แยกสถาปัตยกรรมเซิร์ฟเวอร์หลังบ้านและหน้า UI เรียบร้อยแล้ว:
+  - **`staff.py` (v1.0)**: ตัวเปิดเซิร์ฟเวอร์, ศูนย์แจ้งสถานะหลังบ้าน (`/staff`), ตัวประสานงานเครื่องมือทั้งหมด, และตัวคุม DiffSinger AI (`:20320`)
+  - **`Program.py` (v6.0)**: โมดูลหน้าเว็บ UI (`build_ui(hub)`) รองรับการแก้ไขกลางคันและ **Live Hot-Reload** โดยไม่ต้องรีสตาร์ทเซิร์ฟเวอร์
+  - **`Start-The-Program.bat` (v3.2)** & **`Update_From_Drive.bat` (v1.8.0)**: อัปเดตเรียบร้อยและซิงก์ขึ้น Google Drive แล้ว
+  - ประวัติการทำงาน: `history/27-12-2026_19-30.น.md`
