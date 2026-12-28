@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # ==============================================================================
-# 1. Date     : 27/12/2569 BE (27 December 2026 CE)
+# 1. Date     : 28/12/2569 BE (28 December 2026 CE)
 # 2. File     : Program.py
-# 3. Version  : 6.1
+# 3. Version  : 6.4
 # 4. Credits  : Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
 #               Original by RVC-Project
 # 5. Location : Program.py (Project Root Directory)
@@ -29,12 +29,23 @@
 #            added immediate oto.ini export during rendering, restored single-instance training
 #            locks + graceful save-and-stop (.stop_training) + vc_single_safe model auto-reload,
 #            and auto-refreshed all model/index dropdowns after training/index/stop.
+#    - v6.2: Upgraded all WebUI black console boxes (delta-console-box) across every tab
+#            with full end-to-end [STP]/[INF]/[PRG]/[OK ]/[WRN]/[ERR] lifecycle & diagnostic
+#            reporting via PoliteLogger.web_event (zero CMD spam for UI/model selection);
+#            added 1.5s TTL cache on scan_rvc_assets(), sub-second (<1s) instant-yield
+#            generators for Single/UVR5/ModelLoader/CKPT/ONNX, queue=False on all lightweight
+#            controls, and aligned standalone queue (concurrency=12, status_update_rate=0.1).
+#    - v6.3: Added immediate companion file transfer for oto.ini, .ds, and .csv during render;
+#            upgraded RVC ONNX Export into 2 modes (1. Standard ONNX, 2. DiffSinger AI Variance
+#            ONNX + <singer_name>.emb + full dsconfig.yaml); added Acoustic Model (.ckpt) ->
+#            (.pth) converter in CKPT Processing tab with auto dropdown refresh.
 # ==============================================================================
 
 import argparse
 import asyncio
 import atexit
 import gc
+import importlib
 import json
 import logging
 import os
@@ -45,6 +56,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import traceback
 import warnings
 from collections import deque
@@ -208,7 +220,16 @@ PYTHON_EXE = (
 
 from configs.config import Config
 from i18n.i18n import I18nAuto
-from infer.lib.train.process_ckpt import change_info, extract_small_model, merge, show_info
+import infer.lib.train.process_ckpt as _process_ckpt_mod
+if not hasattr(_process_ckpt_mod, "convert_acoustic_ckpt_to_pth"):
+    importlib.reload(_process_ckpt_mod)
+from infer.lib.train.process_ckpt import (
+    change_info,
+    convert_acoustic_ckpt_to_pth,
+    extract_small_model,
+    merge,
+    show_info,
+)
 from infer.modules.openutau_vb_maker import (
     DEFAULT_VB_SOURCE_REL,
     resolve_vb_source_dir,
@@ -220,6 +241,10 @@ from infer.modules.uvr5.modules import uvr
 from infer.modules.vc.modules import VC, export_oto_companions
 from infer.modules.vc.utils import get_index_path_from_model
 from utils import PoliteLogger
+if not hasattr(PoliteLogger, "web_event"):
+    import utils as _utils_mod
+    importlib.reload(_utils_mod)
+    from utils import PoliteLogger
 
 try:
     from fairseq.data.dictionary import Dictionary
@@ -346,7 +371,14 @@ else:
     atexit.register(subproc_mgr.terminate_all)
 
 
-def scan_rvc_assets():
+_ASSET_SCAN_CACHE = {"ts": 0.0, "data": ([], [], [])}
+_ASSET_SCAN_TTL_SEC = 1.5
+
+
+def scan_rvc_assets(force: bool = False):
+    now_ts = time.monotonic()
+    if not force and (now_ts - _ASSET_SCAN_CACHE["ts"]) < _ASSET_SCAN_TTL_SEC:
+        return _ASSET_SCAN_CACHE["data"]
     model_names = (
         [e.name for e in os.scandir(weight_root) if e.is_file() and e.name.endswith(".pth")]
         if os.path.exists(weight_root) else []
@@ -363,10 +395,13 @@ def scan_rvc_assets():
          if e.is_file() and (e.name.lower().endswith(".pth") or e.name.lower().endswith(".onnx"))]
         if os.path.exists(weight_uvr5_root) else []
     )
-    return sorted(model_names), sorted(found_indexes), sorted(uvr_models)
+    result = (sorted(model_names), sorted(found_indexes), sorted(uvr_models))
+    _ASSET_SCAN_CACHE["ts"] = now_ts
+    _ASSET_SCAN_CACHE["data"] = result
+    return result
 
 
-names, index_paths, uvr5_names = scan_rvc_assets()
+names, index_paths, uvr5_names = scan_rvc_assets(force=True)
 
 
 def _tail_log_file(log_path: str, max_lines: int = 120) -> str:
@@ -380,6 +415,7 @@ def _tail_log_file(log_path: str, max_lines: int = 120) -> str:
 
 
 def clear_vram():
+    t0 = time.perf_counter()
     try:
         if hasattr(vc, "_release_loaded_model"):
             vc._release_loaded_model(release_hubert=True)
@@ -394,9 +430,26 @@ def clear_vram():
             torch.cuda.synchronize()
             if hasattr(torch.cuda, "ipc_collect"):
                 torch.cuda.ipc_collect()
-        return gr.update(value="✅ คืนค่า VRAM และ RAM เรียบร้อยแล้ว", visible=True)
+        elapsed = time.perf_counter() - t0
+        msg = PoliteLogger.web_event(
+            "SUCCESS",
+            f"คืนค่าหน่วยความจำ VRAM และ RAM เรียบร้อยแล้ว ({elapsed:.2f} วินาที)",
+            "VRAM & RAM cache released cleanly.",
+            context="Memory Manager",
+            step="1/1",
+        )
+        return gr.update(value=msg, visible=True)
     except Exception as e:
-        return gr.update(value=f"⚠️ คืนค่า VRAM ไม่สมบูรณ์: {e}", visible=True)
+        msg = PoliteLogger.web_event(
+            "WARNING",
+            "คืนค่าหน่วยความจำ VRAM ไม่สมบูรณ์",
+            "Partial VRAM release",
+            context="Memory Manager",
+            exc=e,
+            cause="หน่วยความจำบางส่วนอาจยังถูกใช้งานโดยงานที่กำลังประมวลผล",
+            action="รอให้งานเรนเดอร์หรือเทรนเสร็จก่อน แล้วกดปุ่มคืนค่า VRAM อีกครั้ง",
+        )
+        return gr.update(value=msg, visible=True)
 
 
 def vc_single_safe(
@@ -415,11 +468,23 @@ def vc_single_safe(
     rms_mix_rate,
     protect,
 ):
-    """ห่อหุ้ม vc.vc_single: โหลด/รีโหลดโมเดลล่าสุดอัตโนมัติ บันทึกเสียง+ส่งออก oto.ini ทันทีเมื่อระบุโฟลเดอร์ส่งออก และคืน VRAM"""
+    """ห่อหุ้ม vc.vc_single แบบ Instant-Yield Generator (<1s): รายงานสถานะครบทุกขั้นตอนบนกล่องดำ WebUI"""
+    t_start = time.perf_counter()
     clean_audio = _sanitize_path(input_audio_path)
     clean_opt_dir = _sanitize_path(single_opt_dir)
     clean_idx1 = _sanitize_path(file_index)
     clean_idx2 = _sanitize_path(file_index2) if isinstance(file_index2, str) else file_index2
+
+    logs = [
+        PoliteLogger.web_event(
+            "STEP",
+            f"เริ่มตรวจสอบไฟล์เสียงและเตรียมโมเดล ({model_name or 'ไม่ได้เลือก'})...",
+            "Validating audio input & preparing model",
+            context="Single Render",
+            step="1/3",
+        )
+    ]
+    yield "\n".join(logs), None
 
     session_mgr.save_fields({
         "input_audio0": clean_audio,
@@ -435,28 +500,86 @@ def vc_single_safe(
     })
 
     if not clean_audio:
-        return PoliteLogger.input_error("missing_input", "ไฟล์เสียงต้นฉบับ"), None
-    if not os.path.isfile(clean_audio):
-        return (
-            PoliteLogger.input_error(
-                "invalid_input_reason", reason=f"ไม่พบไฟล์ที่ {clean_audio}"
-            ),
-            None,
+        logs.append(
+            PoliteLogger.web_event(
+                "ERROR",
+                "ยังไม่ได้ระบุเส้นทางไฟล์เสียงต้นฉบับ",
+                "Missing source audio path",
+                context="Single Render",
+                cause="ช่องเส้นทางไฟล์เสียงต้นฉบับว่างเปล่า",
+                action="กรุณาวางพาธไฟล์ .wav/.flac/.mp3 ในช่อง 'เส้นทางไฟล์เสียงต้นฉบับ' แล้วลองใหม่",
+            )
         )
+        yield "\n".join(logs), None
+        return
+    if not os.path.isfile(clean_audio):
+        logs.append(
+            PoliteLogger.web_event(
+                "ERROR",
+                f"ไม่พบไฟล์เสียงต้นฉบับที่ระบุ: {clean_audio}",
+                "Source audio file not found",
+                context="Single Render",
+                cause="พาธไฟล์ไม่ถูกต้อง ไฟล์ถูกย้าย หรือมีอักขระพิเศษ",
+                action="ตรวจสอบว่าไฟล์มีอยู่จริงและลองวางพาธใหม่อีกครั้ง",
+            )
+        )
+        yield "\n".join(logs), None
+        return
     if clean_idx1 and not os.path.isfile(clean_idx1):
-        return PoliteLogger.input_error("invalid_index"), None
+        logs.append(
+            PoliteLogger.web_event(
+                "ERROR",
+                f"ไม่พบไฟล์ดัชนี (.index) ที่ระบุ: {clean_idx1}",
+                "Custom index file not found",
+                context="Single Render",
+                cause="พาธไฟล์ดัชนีระบุเองไม่ถูกต้อง",
+                action="ลบช่องระบุเองเพื่อใช้ดัชนีอัตโนมัติ หรือเลือกไฟล์ .index ที่มีอยู่จริงใน assets/indices/",
+            )
+        )
+        yield "\n".join(logs), None
+        return
 
     if hasattr(vc, "ensure_model_loaded"):
         if not vc.ensure_model_loaded(model_name):
-            return (
-                f"❌ [ERR] ยังไม่ได้เลือกหรือโหลดโมเดลเสียงเป้าหมายไม่สำเร็จ ({model_name or 'ไม่ได้เลือกโมเดล'}) — กรุณาเลือกไฟล์ .pth ด้านบน",
-                None,
+            logs.append(
+                PoliteLogger.web_event(
+                    "ERROR",
+                    f"ยังไม่ได้เลือกหรือโหลดโมเดลเสียงเป้าหมายไม่สำเร็จ ({model_name or 'ไม่ได้เลือกโมเดล'})",
+                    "Voice model failed to load",
+                    context="Single Render",
+                    cause="ยังไม่ได้เลือกไฟล์ .pth หรือไฟล์โมเดลเสียหาย",
+                    action="กรุณาเลือกโมเดล .pth จากเมนูด้านบน หรือกดปุ่มรีเฟรชรายการโมเดล",
+                )
             )
+            yield "\n".join(logs), None
+            return
     elif getattr(vc, "net_g", None) is None or getattr(vc, "pipeline", None) is None:
         if model_name:
             vc.get_vc(model_name)
         if getattr(vc, "net_g", None) is None or getattr(vc, "pipeline", None) is None:
-            return f"❌ [ERR] โหลดโมเดลเสียงเป้าหมายไม่สำเร็จ: {model_name}", None
+            logs.append(
+                PoliteLogger.web_event(
+                    "ERROR",
+                    f"โหลดโมเดลเสียงเป้าหมายไม่สำเร็จ: {model_name}",
+                    "Voice model failed to load",
+                    context="Single Render",
+                    cause="โมเดลไม่พร้อมใช้งานในหน่วยความจำ",
+                    action="เลือกโมเดลใหม่หรือกดคืนค่า VRAM แล้วลองอีกครั้ง",
+                )
+            )
+            yield "\n".join(logs), None
+            return
+
+    logs.append(
+        PoliteLogger.web_event(
+            "PROGRESS",
+            f"กำลังแปลงเสียง '{os.path.basename(clean_audio)}' (Pitch={vc_transform}, F0={f0method}, Index={index_rate})...",
+            "Running RVC inference pipeline",
+            context="Single Render",
+            step="2/3",
+        )
+    )
+    yield "\n".join(logs), None
 
     try:
         safe_spk = int(spk_id)
@@ -496,8 +619,42 @@ def vc_single_safe(
                 )
                 info = f"{info}\n💾 บันทึกไฟล์ส่งออกทันที: {out_wav_path}{oto_note}"
             except Exception as save_exc:
-                info = f"{info}\n⚠️ บันทึกไฟล์ส่งออก/oto.ini ไม่สำเร็จ: {save_exc}"
-        return info, audio_tuple
+                info = f"{info}\n" + PoliteLogger.web_event(
+                    "WARNING",
+                    "บันทึกไฟล์ส่งออก/oto.ini ไม่สมบูรณ์",
+                    context="Single Render",
+                    exc=save_exc,
+                    cause="ไม่สามารถเขียนไฟล์ไปยังโฟลเดอร์ปลายทางได้",
+                    action="ตรวจสอบสิทธิ์เขียนไฟล์และพื้นที่ว่างของโฟลเดอร์ส่งออก",
+                )
+        elapsed = time.perf_counter() - t_start
+        if audio_tuple is not None:
+            logs.append(
+                PoliteLogger.web_event(
+                    "SUCCESS",
+                    f"แปลงเสียงเสร็จสมบูรณ์ ({elapsed:.2f} วินาที)",
+                    "Single inference completed",
+                    context="Single Render",
+                    step="3/3",
+                )
+            )
+        if info:
+            logs.append(str(info))
+        yield "\n".join(logs), audio_tuple
+    except Exception as e:
+        logs.append(
+            PoliteLogger.web_event(
+                "ERROR",
+                "เกิดข้อผิดพลาดระหว่างแปลงเสียงไฟล์เดี่ยว",
+                "Single inference error",
+                context="Single Render",
+                exc=e,
+                include_code=True,
+                cause="โมเดล ไฟล์เสียง หรือหน่วยความจำ VRAM/RAM มีปัญหาขณะคำนวณ",
+                action="กดปุ่มคืนค่า VRAM ตรวจสอบความสมบูรณ์ของไฟล์เสียง หรือสลับอัลกอริทึม F0",
+            )
+        )
+        yield "\n".join(logs), None
     finally:
         gc.collect()
         if torch.cuda.is_available():
@@ -505,13 +662,45 @@ def vc_single_safe(
 
 
 def uvr_safe(model_name, inp_root, save_root_vocal, paths, save_root_ins, agg, format0):
-    """ห่อหุ้ม uvr เพื่อล้างเครื่องหมายคำพูดออกจากพาธโฟลเดอร์ บันทึกเซสชัน และคืน VRAM หลังแยกเสียง"""
+    """ห่อหุ้ม uvr แบบ Instant-Yield (<1s): รายงานสถานะครบทุกขั้นตอนบนกล่องดำ WebUI พร้อมดักจับปัญหา"""
+    t_start = time.perf_counter()
     clean_inp = _sanitize_path(inp_root)
+    logs = [
+        PoliteLogger.web_event(
+            "STEP",
+            f"เตรียมเริ่มแยกเสียงด้วยโมเดล UVR5: {model_name or 'ไม่ได้เลือก'}...",
+            "Preparing UVR5 separation",
+            context="UVR5",
+            step="1/3",
+        )
+    ]
+    yield "\n".join(logs)
+
     if not model_name:
-        yield "❌ [ERR] กรุณาเลือกโมเดล UVR5 ก่อนเริ่มการแยกเสียง"
+        logs.append(
+            PoliteLogger.web_event(
+                "ERROR",
+                "กรุณาเลือกโมเดล UVR5 ก่อนเริ่มการแยกเสียง",
+                "UVR5 model not selected",
+                context="UVR5",
+                cause="ยังไม่ได้เลือกโมเดลในช่องเลือกโมเดล",
+                action="เลือกโมเดลจากรายการ เช่น HP2 / HP5 / VR / MDX แล้วกดเริ่มใหม่",
+            )
+        )
+        yield "\n".join(logs)
         return
     if not clean_inp and not paths:
-        yield "❌ [ERR] กรุณาระบุโฟลเดอร์เสียงต้นฉบับ หรืออัปโหลดไฟล์เสียง"
+        logs.append(
+            PoliteLogger.web_event(
+                "ERROR",
+                "กรุณาระบุโฟลเดอร์เสียงต้นฉบับ หรืออัปโหลดไฟล์เสียง",
+                "Missing audio input for UVR5",
+                context="UVR5",
+                cause="ไม่ได้กรอกโฟลเดอร์ต้นฉบับและไม่ได้อัปโหลดไฟล์เสียง",
+                action="ระบุพาธโฟลเดอร์หรืออัปโหลดไฟล์เสียงอย่างน้อย 1 ไฟล์",
+            )
+        )
+        yield "\n".join(logs)
         return
     clean_vocal = _sanitize_path(save_root_vocal) or "opt"
     clean_ins = _sanitize_path(save_root_ins) or "opt"
@@ -521,8 +710,44 @@ def uvr_safe(model_name, inp_root, save_root_vocal, paths, save_root_ins, agg, f
         "opt_ins_root": clean_ins,
         "format0": format0,
     })
+    logs.append(
+        PoliteLogger.web_event(
+            "PROGRESS",
+            f"กำลังประมวลผลแยกเสียง (รูปแบบ: {format0} | เสียงร้อง -> {clean_vocal} | ดนตรี -> {clean_ins})...",
+            "Running UVR5 separation",
+            context="UVR5",
+            step="2/3",
+        )
+    )
+    yield "\n".join(logs)
     try:
-        yield from uvr(model_name, clean_inp, clean_vocal, paths, clean_ins, agg, format0)
+        last_msg = ""
+        for chunk in uvr(model_name, clean_inp, clean_vocal, paths, clean_ins, agg, format0):
+            last_msg = str(chunk)
+            yield "\n".join(logs) + "\n" + last_msg
+        elapsed = time.perf_counter() - t_start
+        done_msg = PoliteLogger.web_event(
+            "SUCCESS",
+            f"แยกเสียง UVR5 เสร็จสมบูรณ์ ({elapsed:.2f} วินาที)",
+            "UVR5 separation finished",
+            context="UVR5",
+            step="3/3",
+        )
+        yield ("\n".join(logs) + "\n" + last_msg + "\n" + done_msg).strip()
+    except Exception as e:
+        logs.append(
+            PoliteLogger.web_event(
+                "ERROR",
+                "เกิดข้อผิดพลาดระหว่างแยกเสียง UVR5",
+                "UVR5 separation error",
+                context="UVR5",
+                exc=e,
+                include_code=True,
+                cause="โมเดล UVR5 ไฟล์เสียงต้นฉบับ หรือหน่วยความจำมีปัญหา",
+                action="ตรวจสอบไฟล์เสียงต้นฉบับ กดคืนค่า VRAM หรือสลับโมเดล UVR5 แล้วลองใหม่",
+            )
+        )
+        yield "\n".join(logs)
     finally:
         gc.collect()
         if torch.cuda.is_available():
@@ -1024,46 +1249,389 @@ def safe_cancel_process():
 
 
 def _on_select_model(sid, p0, p1):
-    res = vc.get_vc(sid, p0, p1)
-    ver = getattr(vc, "version", "v2") or "v2"
-    idx_val = (
-        res[3].get("value", "")
-        if isinstance(res, (list, tuple)) and len(res) > 3 and isinstance(res[3], dict)
-        else ""
+    """Instant-Yield (<1s) โหลดโมเดลเสียงและรายงานสถานะเฉพาะบนกล่องดำ WebUI (ไม่สแปม CMD)"""
+    t0 = time.perf_counter()
+    step_msg = PoliteLogger.web_event(
+        "STEP",
+        f"กำลังโหลดโมเดลเสียงเป้าหมาย: {sid or '(ยกเลิกการเลือก)'}...",
+        "Loading voice model",
+        context="Model Loader",
+        step="1/2",
     )
-    if sid and getattr(vc, "net_g", None) is not None:
-        PoliteLogger.model_status_banner(
-            sid, version=ver, index_path=idx_val, status="พร้อมใช้งาน", to_cmd=True
+    yield gr.update(), gr.update(), gr.update(), gr.update(), gr.update(), gr.update(value=step_msg, visible=True)
+    try:
+        res = vc.get_vc(sid, p0, p1)
+        ver = getattr(vc, "version", "v2") or "v2"
+        idx_val = (
+            res[3].get("value", "")
+            if isinstance(res, (list, tuple)) and len(res) > 3 and isinstance(res[3], dict)
+            else ""
         )
-    return res
+        elapsed = time.perf_counter() - t0
+        if sid and getattr(vc, "net_g", None) is not None:
+            banner = PoliteLogger.model_status_banner(
+                sid, version=ver, index_path=idx_val, status=f"พร้อมใช้งาน ({elapsed:.2f}s)", to_cmd=False
+            )
+            status_msg = (
+                PoliteLogger.web_event(
+                    "SUCCESS",
+                    f"โหลดโมเดล '{sid}' ({ver}) สำเร็จใน {elapsed:.2f} วินาที",
+                    context="Model Loader",
+                    step="2/2",
+                )
+                + "\n"
+                + banner
+            )
+        elif not sid:
+            status_msg = PoliteLogger.web_event(
+                "INFO",
+                "ยกเลิกการเลือกโมเดลเสียงและคืนทรัพยากรแล้ว",
+                context="Model Loader",
+                step="2/2",
+            )
+        else:
+            status_msg = PoliteLogger.web_event(
+                "ERROR",
+                f"ไม่สามารถโหลดโมเดล '{sid}' เข้าหน่วยความจำได้",
+                context="Model Loader",
+                cause="ไฟล์โมเดลอาจเสียหาย ไม่รองรับเวอร์ชัน หรือ VRAM ไม่พอ",
+                action="กดปุ่มคืนค่า VRAM แล้วลองเลือกโมเดลใหม่อีกครั้ง",
+            )
+        yield (*res, gr.update(value=status_msg, visible=True))
+    except Exception as e:
+        err_msg = PoliteLogger.web_event(
+            "ERROR",
+            f"เกิดข้อผิดพลาดขณะโหลดโมเดล '{sid}'",
+            context="Model Loader",
+            exc=e,
+            include_code=True,
+            cause="โครงสร้างไฟล์ .pth ไม่สมบูรณ์หรือหน่วยความจำไม่เพียงพอ",
+            action="ตรวจสอบไฟล์ใน assets/weights/ หรือกดคืนค่า VRAM แล้วลองใหม่",
+        )
+        yield gr.update(), gr.update(), gr.update(), gr.update(), gr.update(), gr.update(value=err_msg, visible=True)
 
 
 def change_choices():
-    current_names, current_indexes, _ = scan_rvc_assets()
+    current_names, current_indexes, _ = scan_rvc_assets(force=True)
     model_upd = gr.update(choices=current_names)
     idx_upd = gr.update(choices=current_indexes)
     return model_upd, idx_upd, model_upd, idx_upd, model_upd, idx_upd, model_upd, idx_upd
 
 
-def export_onnx(ModelPath, ExportedPath):
+def _refresh_choices_with_status():
+    t0 = time.perf_counter()
+    current_names, current_indexes, _ = scan_rvc_assets(force=True)
+    model_upd = gr.update(choices=current_names)
+    idx_upd = gr.update(choices=current_indexes)
+    elapsed = time.perf_counter() - t0
+    msg = PoliteLogger.web_event(
+        "SUCCESS",
+        f"รีเฟรชรายการสำเร็จ: พบโมเดล {len(current_names)} ไฟล์ | ดัชนี {len(current_indexes)} ไฟล์ ({elapsed:.2f} วินาที)",
+        context="Asset Scanner",
+        step="1/1",
+    )
+    return model_upd, idx_upd, model_upd, idx_upd, model_upd, idx_upd, model_upd, idx_upd, gr.update(value=msg, visible=True)
+
+
+def _ckpt_merge_safe(a, b, al, sr_v, f0_v, inf, nm, ver):
+    t0 = time.perf_counter()
+    ca, cb = _sanitize_path(a), _sanitize_path(b)
+    logs = [PoliteLogger.web_event("STEP", f"กำลังตรวจสอบไฟล์และเตรียมผสานโมเดล -> '{nm or 'merged'}'...", context="CKPT Merge", step="1/2")]
+    yield "\n".join(logs)
+    if not ca or not cb:
+        logs.append(PoliteLogger.web_event("ERROR", "กรุณาระบุเส้นทางโมเดล A และโมเดล B ให้ครบถ้วน", context="CKPT Merge", cause="ช่องเส้นทางโมเดล A หรือ B ว่างเปล่า", action="กรอกพาธไฟล์ .pth ทั้งสองช่องแล้วลองใหม่"))
+        yield "\n".join(logs)
+        return
+    if not nm or not str(nm).strip():
+        logs.append(PoliteLogger.web_event("ERROR", "กรุณาระบุชื่อบันทึกไฟล์โมเดลใหม่", context="CKPT Merge", cause="ช่องชื่อบันทึกไฟล์ว่างเปล่า", action="ตั้งชื่อไฟล์ผลลัพธ์ เช่น MyMergedVoice แล้วลองใหม่"))
+        yield "\n".join(logs)
+        return
     try:
-        clean_path = _sanitize_path(ModelPath)
-        if not clean_path or not os.path.exists(clean_path):
-            return "❌ [ERR] ไม่พบไฟล์โมเดล .pth กรุณาตรวจสอบเส้นทาง"
-        from infer.modules.onnx.export import export_onnx as eo
-
-        out_path = _sanitize_path(ExportedPath) if ExportedPath else clean_path.replace(".pth", ".onnx")
-        if os.path.isdir(out_path):
-            stem = os.path.splitext(os.path.basename(clean_path))[0]
-            out_path = os.path.join(out_path, f"{stem}.onnx")
-        elif not out_path.lower().endswith(".onnx"):
-            out_path += ".onnx"
-
-        os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
-        eo(clean_path, out_path)
-        return f"✅ ส่งออกไฟล์สำเร็จ: {out_path}"
+        res = merge(ca, cb, al, sr_v, f0_v, inf, nm, ver)
+        elapsed = time.perf_counter() - t0
+        logs.append(PoliteLogger.web_event("SUCCESS", f"ผสานโมเดลเสร็จสมบูรณ์ ({elapsed:.2f} วินาที): {res}", context="CKPT Merge", step="2/2"))
+        yield "\n".join(logs)
     except Exception as e:
-        return f"❌ ส่งออกไม่สำเร็จ: {e}"
+        logs.append(PoliteLogger.web_event("ERROR", "ผสานโมเดลไม่สำเร็จ", context="CKPT Merge", exc=e, include_code=True, cause="เวอร์ชันหรือ Sample Rate ของโมเดล A/B ไม่ตรงกัน", action="ตรวจสอบว่าโมเดลทั้งสองมีเวอร์ชัน (v1/v2) และ Sample Rate ตรงกัน"))
+        yield "\n".join(logs)
+
+
+def _ckpt_modify_safe(p, inf, nm):
+    t0 = time.perf_counter()
+    cp = _sanitize_path(p)
+    logs = [PoliteLogger.web_event("STEP", f"กำลังตรวจสอบและแก้ไขข้อมูลโมเดล '{os.path.basename(cp) if cp else '-'}'...", context="CKPT Modify", step="1/2")]
+    yield "\n".join(logs)
+    if not cp or not os.path.isfile(cp):
+        logs.append(PoliteLogger.web_event("ERROR", f"ไม่พบไฟล์โมเดลที่ระบุ: {cp or '(ว่าง)'}", context="CKPT Modify", cause="พาธไฟล์ไม่ถูกต้องหรือไม่มีไฟล์อยู่จริง", action="ตรวจสอบพาธไฟล์ .pth แล้วลองใหม่"))
+        yield "\n".join(logs)
+        return
+    try:
+        res = change_info(cp, inf, nm)
+        elapsed = time.perf_counter() - t0
+        logs.append(PoliteLogger.web_event("SUCCESS", f"บันทึกการแก้ไขข้อมูลโมเดลเรียบร้อย ({elapsed:.2f} วินาที): {res}", context="CKPT Modify", step="2/2"))
+        yield "\n".join(logs)
+    except Exception as e:
+        logs.append(PoliteLogger.web_event("ERROR", "แก้ไขข้อมูลโมเดลไม่สำเร็จ", context="CKPT Modify", exc=e, include_code=True, cause="ไฟล์โมเดลเสียหายหรือสิทธิ์เขียนไฟล์ถูกจำกัด", action="ตรวจสอบไฟล์ต้นฉบับและลองใหม่อีกครั้ง"))
+        yield "\n".join(logs)
+
+
+def _ckpt_show_safe(p):
+    t0 = time.perf_counter()
+    cp = _sanitize_path(p)
+    logs = [PoliteLogger.web_event("STEP", f"กำลังอ่านเมทาดาต้าของโมเดล '{os.path.basename(cp) if cp else '-'}'...", context="CKPT Inspect", step="1/2")]
+    yield "\n".join(logs)
+    if not cp or not os.path.isfile(cp):
+        logs.append(PoliteLogger.web_event("ERROR", f"ไม่พบไฟล์โมเดลที่ระบุ: {cp or '(ว่าง)'}", context="CKPT Inspect", cause="พาธไฟล์ไม่ถูกต้อง", action="กรอกพาธไฟล์ .pth ที่มีอยู่จริงแล้วกดตรวจสอบใหม่"))
+        yield "\n".join(logs)
+        return
+    try:
+        res = show_info(cp)
+        elapsed = time.perf_counter() - t0
+        logs.append(PoliteLogger.web_event("SUCCESS", f"อ่านข้อมูลโมเดลสำเร็จ ({elapsed:.2f} วินาที)\n{res}", context="CKPT Inspect", step="2/2"))
+        yield "\n".join(logs)
+    except Exception as e:
+        logs.append(PoliteLogger.web_event("ERROR", "ไม่สามารถอ่านข้อมูลโมเดลได้", context="CKPT Inspect", exc=e, include_code=True, cause="ไฟล์อาจไม่ใช่ไฟล์ Checkpoint ของ RVC หรือไฟล์เสียหาย", action="ตรวจสอบนามสกุลและความสมบูรณ์ของไฟล์ .pth"))
+        yield "\n".join(logs)
+
+
+def _ckpt_extract_safe(p, nm, sr_v, f0_v, inf, ver):
+    t0 = time.perf_counter()
+    cp = _sanitize_path(p)
+    logs = [PoliteLogger.web_event("STEP", f"กำลังเตรียมดึงโมเดลย่อย (Extract Small Model) -> '{nm or '-'}'...", context="CKPT Extract", step="1/2")]
+    yield "\n".join(logs)
+    if not cp or not os.path.isfile(cp):
+        logs.append(PoliteLogger.web_event("ERROR", f"ไม่พบไฟล์โมเดลหลัก (G_*.pth): {cp or '(ว่าง)'}", context="CKPT Extract", cause="พาธไฟล์โมเดลหลักไม่ถูกต้อง", action="ระบุพาธไฟล์ G_*.pth ในโฟลเดอร์ logs/<ชื่อโมเดล>/ แล้วลองใหม่"))
+        yield "\n".join(logs)
+        return
+    if not nm or not str(nm).strip():
+        logs.append(PoliteLogger.web_event("ERROR", "กรุณาระบุชื่อบันทึกไฟล์โมเดลย่อย", context="CKPT Extract", cause="ช่องชื่อบันทึกไฟล์ว่างเปล่า", action="กรอกชื่อไฟล์ที่ต้องการบันทึกใน assets/weights/ แล้วลองใหม่"))
+        yield "\n".join(logs)
+        return
+    try:
+        res = extract_small_model(cp, nm, sr_v, f0_v, inf, ver)
+        elapsed = time.perf_counter() - t0
+        logs.append(PoliteLogger.web_event("SUCCESS", f"ดึงโมเดลย่อยเสร็จสมบูรณ์ ({elapsed:.2f} วินาที): {res}", context="CKPT Extract", step="2/2"))
+        yield "\n".join(logs)
+    except Exception as e:
+        logs.append(PoliteLogger.web_event("ERROR", "ดึงโมเดลย่อยไม่สำเร็จ", context="CKPT Extract", exc=e, include_code=True, cause="โครงสร้างไฟล์ G_*.pth ไม่ตรงกับเวอร์ชันหรือ Sample Rate ที่เลือก", action="ตรวจสอบเวอร์ชัน (v1/v2) และอัตราสุ่มตัวอย่างให้ตรงกับโมเดลต้นทาง"))
+        yield "\n".join(logs)
+
+
+def _convert_acoustic_ckpt_safe(ckpt_path, save_name, out_dir, sr_v, f0_v, ver, info_txt):
+    """Instant-Yield (<1s) แปลงไฟล์ Acoustic Model (.ckpt) เป็นโมเดลสกุล .pth พร้อมรายงานสถานะครบทุกขั้นตอน"""
+    t0 = time.perf_counter()
+    cp = _sanitize_path(ckpt_path)
+    c_out = _sanitize_path(out_dir)
+    logs = [
+        PoliteLogger.web_event(
+            "STEP",
+            f"เริ่มตรวจสอบไฟล์ Acoustic Model (.ckpt): {os.path.basename(cp) if cp else '(ไม่ได้ระบุ)'}...",
+            "Validating Acoustic Model .ckpt",
+            context="Acoustic CKPT->PTH",
+            step="1/3",
+        )
+    ]
+    yield "\n".join(logs)
+    if not cp or not os.path.isfile(cp):
+        logs.append(
+            PoliteLogger.web_event(
+                "ERROR",
+                f"ไม่พบไฟล์ Acoustic Model (.ckpt) ที่ระบุ: {cp or '(ว่าง)'}",
+                context="Acoustic CKPT->PTH",
+                cause="พาธไฟล์ .ckpt ไม่ถูกต้องหรือไม่มีไฟล์อยู่จริง",
+                action="ระบุพาธไฟล์ Acoustic Model .ckpt ที่มีอยู่จริงแล้วลองใหม่อีกครั้ง",
+            )
+        )
+        yield "\n".join(logs)
+        return
+    logs.append(
+        PoliteLogger.web_event(
+            "PROGRESS",
+            f"กำลังแยกน้ำหนักและแปลงโครงสร้างจาก .ckpt เป็น .pth ({sr_v}/{ver})...",
+            "Converting Acoustic .ckpt to .pth",
+            context="Acoustic CKPT->PTH",
+            step="2/3",
+        )
+    )
+    yield "\n".join(logs)
+    try:
+        res = convert_acoustic_ckpt_to_pth(
+            ckpt_path=cp,
+            save_name=save_name,
+            output_dir=c_out,
+            target_sr=sr_v,
+            version=ver,
+            if_f0=f0_v,
+            model_info=info_txt,
+        )
+        elapsed = time.perf_counter() - t0
+        if not res.get("ok"):
+            logs.append(
+                PoliteLogger.web_event(
+                    "ERROR",
+                    f"แปลงไฟล์ Acoustic Model ไม่สำเร็จ: {res.get('error', 'ไม่ทราบสาเหตุ')}",
+                    context="Acoustic CKPT->PTH",
+                    cause="โครงสร้างภายในไฟล์ .ckpt ไม่ใช่ Checkpoint ที่รองรับ",
+                    action="ตรวจสอบว่าไฟล์ .ckpt ไม่เสียหายและมี state_dict หรือ weight ภายใน",
+                )
+            )
+            yield "\n".join(logs)
+            return
+        src_label = (
+            "RVC Generator CKPT"
+            if res.get("source_type") == "rvc_generator_ckpt"
+            else "DiffSinger Acoustic Model CKPT"
+        )
+        logs.append(
+            PoliteLogger.web_event(
+                "SUCCESS",
+                (
+                    f"แปลง {src_label} -> .pth เสร็จสมบูรณ์ ({elapsed:.2f} วินาที)\n"
+                    f"📁 ไฟล์ผลลัพธ์: {res['output_path']}\n"
+                    f"📊 เทนเซอร์: {res['tensor_count']} รายการ | พารามิเตอร์: {res['param_count']:,} | "
+                    f"ขนาด: {res['input_size_mb']:.2f} MB -> {res['output_size_mb']:.2f} MB"
+                ),
+                "Acoustic CKPT to PTH conversion succeeded",
+                context="Acoustic CKPT->PTH",
+                step="3/3",
+            )
+        )
+        yield "\n".join(logs)
+    except Exception as e:
+        logs.append(
+            PoliteLogger.web_event(
+                "ERROR",
+                "เกิดข้อผิดพลาดระหว่างแปลง Acoustic Model (.ckpt) เป็น (.pth)",
+                context="Acoustic CKPT->PTH",
+                exc=e,
+                include_code=True,
+                cause="ไฟล์ .ckpt เสียหายหรือหน่วยความจำไม่เพียงพอขณะโหลด",
+                action="ตรวจสอบความสมบูรณ์ของไฟล์ .ckpt กดคืนค่า VRAM แล้วลองใหม่",
+            )
+        )
+        yield "\n".join(logs)
+
+
+ONNX_MODE_STANDARD = "แบบที่ 1: เรนเดอร์มาใช้ธรรมดา (Standard RVC ONNX)"
+ONNX_MODE_DS_VARIANCE = "แบบที่ 2: เรนเดอร์ใช้กับ Variance ของ DiffSinger AI + ไฟล์ ชื่อนักร้อง.emb"
+
+
+def export_onnx(
+    ModelPath,
+    ExportedPath,
+    export_mode=ONNX_MODE_STANDARD,
+    singer_name="",
+    speaker_id=0,
+    hidden_size=256,
+):
+    """Instant-Yield (<1s) ส่งออกโมเดล .pth เป็น .onnx แบบ 2 รูปแบบ (Standard / DiffSinger AI Variance + .emb)"""
+    t0 = time.perf_counter()
+    clean_path = _sanitize_path(ModelPath)
+    is_ds_var = ("Variance" in str(export_mode or "")) or ("diffsinger" in str(export_mode or "").lower())
+    mode_label = "DiffSinger AI Variance + .emb" if is_ds_var else "Standard RVC ONNX"
+    logs = [
+        PoliteLogger.web_event(
+            "STEP",
+            f"เริ่มตรวจสอบไฟล์โมเดลต้นทาง [{mode_label}]: {clean_path or '(ไม่ได้ระบุ)'}...",
+            f"Validating .pth model ({mode_label})",
+            context="ONNX Export",
+            step="1/3",
+        )
+    ]
+    yield "\n".join(logs)
+    try:
+        if not clean_path or not os.path.exists(clean_path):
+            logs.append(
+                PoliteLogger.web_event(
+                    "ERROR",
+                    f"ไม่พบไฟล์โมเดล .pth ที่ระบุ: {clean_path or '(ว่าง)'}",
+                    "Model file not found",
+                    context="ONNX Export",
+                    cause="พาธไฟล์ไม่ถูกต้องหรือไฟล์ไม่มีอยู่จริง",
+                    action="ตรวจสอบพาธไฟล์ .pth ในช่องที่ 1 แล้วกดเริ่มส่งออกอีกครั้ง",
+                )
+            )
+            yield "\n".join(logs)
+            return
+        import infer.modules.onnx.export as _onnx_mod
+        if not hasattr(_onnx_mod, "export_onnx_with_mode"):
+            importlib.reload(_onnx_mod)
+        from infer.modules.onnx.export import export_onnx_with_mode
+
+        safe_spk = int(speaker_id) if speaker_id not in (None, "") else 0
+        safe_hidden = int(hidden_size) if hidden_size not in (None, "") else 256
+        logs.append(
+            PoliteLogger.web_event(
+                "PROGRESS",
+                (
+                    f"กำลังแปลงไฟล์ ONNX และสร้างแพ็กเกจ DiffSinger AI Variance + '{singer_name or os.path.splitext(os.path.basename(clean_path))[0]}.emb' (Hidden={safe_hidden})..."
+                    if is_ds_var
+                    else f"กำลังแปลงและส่งออกไฟล์ ONNX มาตรฐานไปยัง: {ExportedPath or '(โฟลเดอร์เดียวกับต้นทาง)'}..."
+                ),
+                "Exporting ONNX package",
+                context="ONNX Export",
+                step="2/3",
+            )
+        )
+        yield "\n".join(logs)
+        res = export_onnx_with_mode(
+            ModelPath=clean_path,
+            ExportedPath=ExportedPath,
+            export_mode="diffsinger_variance" if is_ds_var else "standard",
+            singer_name=singer_name,
+            speaker_id=safe_spk,
+            hidden_size=safe_hidden,
+        )
+        elapsed = time.perf_counter() - t0
+        if not res.get("ok"):
+            logs.append(
+                PoliteLogger.web_event(
+                    "ERROR",
+                    f"ส่งออกไฟล์ ONNX ไม่สำเร็จ: {res.get('error', 'ไม่ทราบสาเหตุ')}",
+                    context="ONNX Export",
+                    cause="โครงสร้างไฟล์โมเดลหรือไลบรารี ONNX มีข้อผิดพลาด",
+                    action="ตรวจสอบว่าไฟล์ .pth เป็นโมเดล Inference ที่มี emb_g.weight และลองใหม่อีกครั้ง",
+                )
+            )
+            yield "\n".join(logs)
+            return
+        if is_ds_var:
+            summary = (
+                f"ส่งออกแพ็กเกจ DiffSinger AI Variance เสร็จสมบูรณ์ ({elapsed:.2f} วินาที)\n"
+                f"📦 ไฟล์ ONNX : {res['onnx_path']} ({res['onnx_size_mb']:.2f} MB)\n"
+                f"🎙️ ไฟล์ .emb : {res['emb_path']} ({res['emb_bytes']} bytes, float32 {res['emb_dim']}-dim)\n"
+                f"⚙️ คอนฟิก DiffSinger : {res['dsconfig_path']} (ครบทุกฟังก์ชัน Variance: dur/pitch/energy/breathiness/voicing/tension)\n"
+                f"📋 เมทาดาต้า : {res['manifest_path']}"
+            )
+        else:
+            summary = (
+                f"ส่งออกไฟล์ ONNX มาตรฐานเสร็จสมบูรณ์ ({elapsed:.2f} วินาที)\n"
+                f"📦 ไฟล์ผลลัพธ์: {res['onnx_path']} ({res['onnx_size_mb']:.2f} MB)"
+            )
+        logs.append(
+            PoliteLogger.web_event(
+                "SUCCESS",
+                summary,
+                "ONNX export succeeded",
+                context="ONNX Export",
+                step="3/3",
+            )
+        )
+        yield "\n".join(logs)
+    except Exception as e:
+        logs.append(
+            PoliteLogger.web_event(
+                "ERROR",
+                "ส่งออกไฟล์ ONNX ไม่สำเร็จ",
+                "ONNX export failed",
+                context="ONNX Export",
+                exc=e,
+                include_code=True,
+                cause="ไฟล์โมเดลไม่รองรับการแปลง ONNX หรือไลบรารี onnx มีข้อผิดพลาด",
+                action="ตรวจสอบว่าไฟล์ .pth เป็นโมเดล Inference สมบูรณ์และโฟลเดอร์ปลายทางเขียนได้",
+            )
+        )
+        yield "\n".join(logs)
 
 
 # 3. RVC Training & Index Helpers / ฟังก์ชันฝึกสอนโมเดลและสร้างดัชนี RVC
@@ -2094,14 +2662,14 @@ def build_ui(hub=None):
         with gr.Row():
             global_job_bar = gr.Textbox(
                 label="🛡️ สถานะงานพื้นหลังทั้งหมด & เซสชันสำรอง (Persistent Background Jobs — ปิดหน้าเว็บได้ งานยังเดินต่อจนจบ)",
-                value=job_mgr.list_active_jobs_summary(),
+                value=(job_mgr.list_active_jobs_summary() if job_mgr is not None else "พร้อมทำงาน"),
                 lines=2,
                 interactive=False,
                 elem_classes=["delta-console-box"],
             )
             btn_global_refresh = gr.Button("🔄 รีเฟรชสถานะงานทั้งหมด (Reconnect)", scale=0)
         btn_global_refresh.click(
-            lambda: (_ui_staff_banner(), job_mgr.list_active_jobs_summary()),
+            lambda: (_ui_staff_banner(), job_mgr.list_active_jobs_summary() if job_mgr is not None else "พร้อมทำงาน"),
             [],
             [staff_status_bar, global_job_bar],
             queue=False,
@@ -2165,10 +2733,16 @@ def build_ui(hub=None):
                         interactive=True,
                     )
                     vram_status_box = gr.Textbox(
-                        label="สถานะหน่วยความจำ (VRAM Status)",
-                        value="",
+                        label="สถานะโมเดลและหน่วยความจำ (Model & VRAM Console)",
+                        value=PoliteLogger.web_event(
+                            "INFO",
+                            f"พร้อมใช้งาน | พบโมเดล {len(names)} ไฟล์ และดัชนี {len(index_paths)} ไฟล์ (เลือกโมเดลหรือกดรีเฟรชด้านบน)",
+                            context="Model & VRAM",
+                        ),
+                        lines=4,
                         interactive=False,
-                        visible=False,
+                        visible=True,
+                        elem_classes=["delta-console-box"],
                     )
                     clean_button.click(fn=clear_vram, inputs=[], outputs=[vram_status_box], api_name="infer_clean", queue=False)
 
@@ -2187,8 +2761,8 @@ def build_ui(hub=None):
                                         value=session_mgr.get_value("input_audio0", ""),
                                     )
                                     single_opt_dir0 = gr.Textbox(
-                                        label="โฟลเดอร์ส่งออกไฟล์เดี่ยว + oto.ini อัตโนมัติ (Optional Single Export Dir)",
-                                        placeholder="เว้นว่างหากฟังตัวอย่างอย่างเดียว หรือระบุโฟลเดอร์เพื่อบันทึกไฟล์ + ส่งออก oto.ini ทันที",
+                                        label="โฟลเดอร์ส่งออกไฟล์เดี่ยว + โอน oto.ini / .ds / .csv อัตโนมัติ (Optional Single Export Dir)",
+                                        placeholder="เว้นว่างหากฟังตัวอย่างอย่างเดียว หรือระบุโฟลเดอร์เพื่อบันทึกไฟล์ + โอน oto.ini / .ds / .csv ทันที",
                                         value=session_mgr.get_value("single_opt_dir0", ""),
                                         interactive=True,
                                     )
@@ -2274,7 +2848,13 @@ def build_ui(hub=None):
                                     but0 = gr.Button("▶️ เริ่มประมวลผล (Start Rendering)", variant="primary")
                                     cancel_single_btn = gr.Button("🛑 ยกเลิกคิวการเรนเดอร์ (Cancel Render Queue)", variant="stop")
                                 with gr.Row():
-                                    vc_output1 = gr.Textbox(label="สถานะการเรนเดอร์และโค้ดวิเคราะห์ (Render Status & Code Diagnostics)", lines=8, elem_classes=["delta-console-box"])
+                                    vc_output1 = gr.Textbox(
+                                        label="สถานะการเรนเดอร์และโค้ดวิเคราะห์ (Render Status & Code Diagnostics)",
+                                        value=PoliteLogger.web_event("INFO", "พร้อมรับคำสั่งแปลงเสียงไฟล์เดี่ยว — เลือกโมเดลและระบุไฟล์เสียงแล้วกดเริ่มประมวลผล", context="Single Render"),
+                                        lines=8,
+                                        interactive=False,
+                                        elem_classes=["delta-console-box"],
+                                    )
                                     vc_output2 = gr.Audio(
                                         label="ผลลัพธ์เสียงที่สมบูรณ์แบบ (Perfect-Length Output Audio)"
                                     )
@@ -2308,31 +2888,35 @@ def build_ui(hub=None):
                                     queue=False,
                                 )
                                 btn_rvc_case1.click(
-                                    lambda: (0, "rmvpe", 0.75, 0.40, 3, 0.25, "📋 โหลดเคส 1: เสียงร้องอารมณ์เต็ม (Pitch=0, rmvpe, Index=0.75, Protect=0.40, Filter=3, RMS=0.25)"),
+                                    lambda: (0, "rmvpe", 0.75, 0.40, 3, 0.25, PoliteLogger.web_event("INFO", "โหลดเคส 1: เสียงร้องอารมณ์เต็ม (Pitch=0, rmvpe, Index=0.75, Protect=0.40, Filter=3, RMS=0.25)", context="Preset")),
                                     [],
                                     [vc_transform0, f0method0, index_rate1, protect0, filter_radius0, rms_mix_rate0, vc_output1],
+                                    queue=False,
                                 )
                                 btn_rvc_case2.click(
-                                    lambda: (12, "rmvpe", 0.72, 0.38, 3, 0.25, "📋 โหลดเคส 2: ชาย -> หญิง (Pitch=+12, rmvpe, Index=0.72, Protect=0.38, Filter=3, RMS=0.25)"),
+                                    lambda: (12, "rmvpe", 0.72, 0.38, 3, 0.25, PoliteLogger.web_event("INFO", "โหลดเคส 2: ชาย -> หญิง (Pitch=+12, rmvpe, Index=0.72, Protect=0.38, Filter=3, RMS=0.25)", context="Preset")),
                                     [],
                                     [vc_transform0, f0method0, index_rate1, protect0, filter_radius0, rms_mix_rate0, vc_output1],
+                                    queue=False,
                                 )
                                 btn_rvc_case3.click(
-                                    lambda: (-12, "rmvpe", 0.70, 0.42, 3, 0.30, "📋 โหลดเคส 3: หญิง -> ชาย (Pitch=-12, rmvpe, Index=0.70, Protect=0.42, Filter=3, RMS=0.30)"),
+                                    lambda: (-12, "rmvpe", 0.70, 0.42, 3, 0.30, PoliteLogger.web_event("INFO", "โหลดเคส 3: หญิง -> ชาย (Pitch=-12, rmvpe, Index=0.70, Protect=0.42, Filter=3, RMS=0.30)", context="Preset")),
                                     [],
                                     [vc_transform0, f0method0, index_rate1, protect0, filter_radius0, rms_mix_rate0, vc_output1],
+                                    queue=False,
                                 )
                                 btn_rvc_case4.click(
-                                    lambda: (0, "rmvpe", 0.60, 0.33, 5, 0.20, "📋 โหลดเคส 4: ต้นฉบับมีลม/นอยส์ (Pitch=0, rmvpe, Index=0.60, Protect=0.33, Filter=5, RMS=0.20)"),
+                                    lambda: (0, "rmvpe", 0.60, 0.33, 5, 0.20, PoliteLogger.web_event("INFO", "โหลดเคส 4: ต้นฉบับมีลม/นอยส์ (Pitch=0, rmvpe, Index=0.60, Protect=0.33, Filter=5, RMS=0.20)", context="Preset")),
                                     [],
                                     [vc_transform0, f0method0, index_rate1, protect0, filter_radius0, rms_mix_rate0, vc_output1],
+                                    queue=False,
                                 )
 
                     with gr.TabItem("การประมวลผลแบบชุด — คิวเรนเดอร์ 3 คิว (3-Slot Ordered Batch Queue)"):
                         gr.Markdown(
                             "### 🔢 ระบบคิวเรนเดอร์แบบหมู่ 3 คิวตามลำดับ (Queue #1 บนสุดเริ่มเรนเดอร์ก่อนเสมอ → คิวที่ 2 → คิวที่ 3)\n"
                             "- เลือก **โมเดลเสียง (`.pth`)** และ **ไฟล์ดัชนี (`.index` จาก `assets/indices/`)** ล่วงหน้าแยกได้อิสระในแต่ละคิว\n"
-                            "- รองรับการ **ส่งออกไฟล์ `oto.ini`** (และไฟล์เมทาดาต้า UTAU/OpenUtau) จากโฟลเดอร์ต้นฉบับไปยังโฟลเดอร์ปลายทางโดยอัตโนมัติทันที"
+                            "- รองรับการ **โอนไฟล์ `oto.ini`, ไฟล์สกุล `.ds` และ `.csv`** (รวมถึงเมทาดาต้า UTAU/OpenUtau/DiffSinger) จากโฟลเดอร์ต้นฉบับไปยังพื้นที่เป้าหมายโดยอัตโนมัติทันที"
                         )
 
                         # --- คิวที่ 1 (บนสุด — เรนเดอร์ก่อนเสมอ) ---
@@ -2573,6 +3157,7 @@ def build_ui(hub=None):
                                 f0method1, file_index3, index_rate2, filter_radius1, resample_sr1, rms_mix_rate1, protect1,
                             ],
                             [vc_output3],
+                            queue=False,
                         )
                         but1_reconnect.click(
                             lambda: job_mgr.get_status_text("batch_render"),
@@ -2589,16 +3174,16 @@ def build_ui(hub=None):
                         )
 
                 refresh_button.click(
-                    fn=change_choices,
+                    fn=_refresh_choices_with_status,
                     inputs=[],
-                    outputs=[sid0, file_index2, q1_model, file_index4, q2_model, q2_index, q3_model, q3_index],
+                    outputs=[sid0, file_index2, q1_model, file_index4, q2_model, q2_index, q3_model, q3_index, vram_status_box],
                     api_name="infer_refresh",
                     queue=False,
                 )
                 sid0.change(
                     fn=_on_select_model,
                     inputs=[sid0, protect0, protect1],
-                    outputs=[spk_item, protect0, protect1, file_index2, file_index4],
+                    outputs=[spk_item, protect0, protect1, file_index2, file_index4, vram_status_box],
                     api_name="infer_change_voice",
                 )
 
@@ -2681,11 +3266,13 @@ def build_ui(hub=None):
                     _ou_scan_action,
                     [ou_vb_name, ou_source_dir, ou_render_dir, ou_vb_out_dir],
                     [ou_status_box],
+                    queue=False,
                 )
                 ou_start_btn.click(
                     _ou_start_action,
                     [ou_vb_name, ou_source_dir, ou_render_dir, ou_vb_out_dir],
                     [ou_status_box],
+                    queue=False,
                 )
                 ou_refresh_btn.click(
                     lambda: job_mgr.get_status_text("openutau_vb"),
@@ -2744,7 +3331,13 @@ def build_ui(hub=None):
                                 interactive=True,
                             )
                     but2 = gr.Button("▶️ เริ่มการแยกเสียง (Start Separation)", variant="primary")
-                    vc_output4 = gr.Textbox(label="สถานะการทำงาน (Operation Log)", lines=8, elem_classes=["delta-console-box"])
+                    vc_output4 = gr.Textbox(
+                        label="สถานะการแยกเสียง UVR5 (UVR5 Operation Console)",
+                        value=PoliteLogger.web_event("INFO", "พร้อมแยกเสียงร้อง/ดนตรีด้วย UVR5 — เลือกโมเดลและระบุไฟล์แล้วกดเริ่มการแยกเสียง", context="UVR5"),
+                        lines=8,
+                        interactive=False,
+                        elem_classes=["delta-console-box"],
+                    )
                     but2.click(
                         uvr_safe,
                         [
@@ -2814,7 +3407,13 @@ def build_ui(hub=None):
                             minimum=0, maximum=4, step=1, label="หมายเลขผู้พูด (Speaker ID)", value=0, interactive=True
                         )
                         but_prep = gr.Button("⚙️ ประมวลผลข้อมูล (Process Data)", variant="primary")
-                        info1 = gr.Textbox(label="สถานะการเตรียมข้อมูลเต็มระบบ (Preprocess Console)", value="", lines=6, elem_classes=["delta-console-box"])
+                        info1 = gr.Textbox(
+                            label="สถานะการเตรียมข้อมูลเต็มระบบ (Preprocess Console)",
+                            value=PoliteLogger.web_event("INFO", "พร้อมเตรียมและตัดแบ่งชุดข้อมูลเสียง (Step 1/3)", context="Preprocess"),
+                            lines=6,
+                            interactive=False,
+                            elem_classes=["delta-console-box"],
+                        )
                         but_prep.click(
                             preprocess_dataset,
                             [trainset_dir4, exp_dir1, sr2, np7],
@@ -2850,8 +3449,15 @@ def build_ui(hub=None):
                                 visible=F0GPUVisible,
                             )
                         but_feat = gr.Button("⚙️ สกัดคุณลักษณะเสียง (Extract Features)", variant="primary")
-                        info2 = gr.Textbox(label="สถานะการสกัดคุณลักษณะเต็มระบบ (Feature Extraction Console)", value="", lines=8, max_lines=12, elem_classes=["delta-console-box"])
-                        f0method8.change(fn=change_f0_method, inputs=[f0method8], outputs=[gpus_rmvpe])
+                        info2 = gr.Textbox(
+                            label="สถานะการสกัดคุณลักษณะเต็มระบบ (Feature Extraction Console)",
+                            value=PoliteLogger.web_event("INFO", "พร้อมสกัดระดับเสียง F0 และคุณลักษณะ HuBERT (Step 2/3)", context="Feature Extract"),
+                            lines=8,
+                            max_lines=12,
+                            interactive=False,
+                            elem_classes=["delta-console-box"],
+                        )
+                        f0method8.change(fn=change_f0_method, inputs=[f0method8], outputs=[gpus_rmvpe], queue=False)
                         but_feat.click(
                             extract_f0_feature,
                             [gpus6, np7, f0method8, if_f0_3, exp_dir1, version19, gpus_rmvpe],
@@ -2911,12 +3517,12 @@ def build_ui(hub=None):
                             label="โมเดลพื้นฐาน D (Pretrained D)", value=default_d, interactive=True
                         )
 
-                        sr2.change(change_sr2, [sr2, if_f0_3, version19], [pretrained_G14, pretrained_D15])
+                        sr2.change(change_sr2, [sr2, if_f0_3, version19], [pretrained_G14, pretrained_D15], queue=False)
                         version19.change(
-                            change_version19, [sr2, if_f0_3, version19], [pretrained_G14, pretrained_D15, sr2]
+                            change_version19, [sr2, if_f0_3, version19], [pretrained_G14, pretrained_D15, sr2], queue=False
                         )
                         if_f0_3.change(
-                            change_f0, [if_f0_3, sr2, version19], [f0method8, gpus_rmvpe, pretrained_G14, pretrained_D15]
+                            change_f0, [if_f0_3, sr2, version19], [f0method8, gpus_rmvpe, pretrained_G14, pretrained_D15], queue=False
                         )
                         gpus16 = gr.Textbox(
                             label="GPU สำหรับฝึกสอน (GPUs for Training)", value=gpus, interactive=True
@@ -2926,7 +3532,14 @@ def build_ui(hub=None):
                         but_stop_train = gr.Button("🛑 หยุดและบันทึกโมเดล (Stop & Save)", variant="stop")
                         but4 = gr.Button("📈 ฝึกสอนดัชนีคุณลักษณะ (Train Feature Index)", variant="primary")
                         but5 = gr.Button("⚡ ฝึกสอนอัตโนมัติแบบครบวงจร (One-Click Training)", variant="primary")
-                        info3 = gr.Textbox(label="สถานะการเทรนโมเดลเต็มระบบ (Full-System Training Console)", value="", lines=10, max_lines=16, elem_classes=["delta-console-box"])
+                        info3 = gr.Textbox(
+                            label="สถานะการเทรนโมเดลเต็มระบบ (Full-System Training Console)",
+                            value=PoliteLogger.web_event("INFO", "พร้อมเริ่มการฝึกสอนโมเดล RVC และสร้างดัชนี FAISS (Step 3/3) — ผลเทรนทุกขั้นตอนจะแสดงทั้งที่นี่และใน CMD", context="Training"),
+                            lines=10,
+                            max_lines=16,
+                            interactive=False,
+                            elem_classes=["delta-console-box"],
+                        )
 
                         _all_choice_outputs = [sid0, file_index2, q1_model, file_index4, q2_model, q2_index, q3_model, q3_index]
                         but_stop_train.click(
@@ -3003,19 +3616,22 @@ def build_ui(hub=None):
                             queue=False,
                         )
                         btn_tr_case_std.click(
-                            lambda: ("KochujangAI_v3", "40k", True, "v2", 40, 200, 6, "📋 โหลดเคส A (มาตรฐาน 40k/v2/Batch=6/200 รอบ) เรียบร้อยครับ"),
+                            lambda: ("KochujangAI_v3", "40k", True, "v2", 40, 200, 6, PoliteLogger.web_event("INFO", "โหลดเคส A (มาตรฐาน 40k/v2/Batch=6/200 รอบ) เรียบร้อยแล้ว", context="Training Preset")),
                             [],
                             [exp_dir1, sr2, if_f0_3, version19, save_epoch10, total_epoch11, batch_size12, info3],
+                            queue=False,
                         )
                         btn_tr_case_cpu.click(
-                            lambda: ("Andromeda_CPU", "40k", True, "v2", 25, 150, 2, "📋 โหลดเคส B (CPU/DirectML ประหยัดแรม 40k/v2/Batch=2/150 รอบ) เรียบร้อยครับ"),
+                            lambda: ("Andromeda_CPU", "40k", True, "v2", 25, 150, 2, PoliteLogger.web_event("INFO", "โหลดเคส B (CPU/DirectML ประหยัดแรม 40k/v2/Batch=2/150 รอบ) เรียบร้อยแล้ว", context="Training Preset")),
                             [],
                             [exp_dir1, sr2, if_f0_3, version19, save_epoch10, total_epoch11, batch_size12, info3],
+                            queue=False,
                         )
                         btn_tr_case_hq.click(
-                            lambda: ("DeltaVocal_48k", "48k", True, "v2", 50, 300, 8, "📋 โหลดเคส C (สตูดิโอ 48k/v2/Batch=8/300 รอบ) เรียบร้อยครับ"),
+                            lambda: ("DeltaVocal_48k", "48k", True, "v2", 50, 300, 8, PoliteLogger.web_event("INFO", "โหลดเคส C (สตูดิโอ 48k/v2/Batch=8/300 รอบ) เรียบร้อยแล้ว", context="Training Preset")),
                             [],
                             [exp_dir1, sr2, if_f0_3, version19, save_epoch10, total_epoch11, batch_size12, info3],
+                            queue=False,
                         )
 
             with gr.TabItem("การจัดการจุดตรวจสอบ RVC (CKPT Processing)"):
@@ -3041,11 +3657,16 @@ def build_ui(hub=None):
                         )
                     with gr.Row():
                         but6 = gr.Button("🔗 ผสานโมเดล (Merge Models)", variant="primary")
-                        info4 = gr.Textbox(label="สถานะการทำงาน (Operation Log)", value="", max_lines=8)
+                        info4 = gr.Textbox(
+                            label="สถานะการผสานโมเดล (Merge Console)",
+                            value=PoliteLogger.web_event("INFO", "พร้อมผสานโมเดล RVC (Model A + Model B)", context="CKPT Merge"),
+                            lines=5,
+                            max_lines=10,
+                            interactive=False,
+                            elem_classes=["delta-console-box"],
+                        )
                     but6.click(
-                        lambda a, b, al, sr_v, f0_v, inf, nm, ver: merge(
-                            _sanitize_path(a), _sanitize_path(b), al, sr_v, f0_v, inf, nm, ver
-                        ),
+                        _ckpt_merge_safe,
                         [ckpt_a, ckpt_b, alpha_a, sr_, if_f0_, info__, name_to_save0, version_2],
                         info4,
                         api_name="ckpt_merge",
@@ -3063,9 +3684,16 @@ def build_ui(hub=None):
                         )
                     with gr.Row():
                         but7 = gr.Button("💾 บันทึกการแก้ไข (Modify & Save)", variant="primary")
-                        info5 = gr.Textbox(label="สถานะ (Status)", value="", max_lines=8)
+                        info5 = gr.Textbox(
+                            label="สถานะการแก้ไขข้อมูลโมเดล (Modify Console)",
+                            value=PoliteLogger.web_event("INFO", "พร้อมแก้ไขเมทาดาต้าของไฟล์โมเดล .pth", context="CKPT Modify"),
+                            lines=5,
+                            max_lines=10,
+                            interactive=False,
+                            elem_classes=["delta-console-box"],
+                        )
                     but7.click(
-                        lambda p, inf, nm: change_info(_sanitize_path(p), inf, nm),
+                        _ckpt_modify_safe,
                         [ckpt_path0, info_, name_to_save1],
                         info5,
                         api_name="ckpt_modify",
@@ -3076,9 +3704,16 @@ def build_ui(hub=None):
                     with gr.Row():
                         ckpt_path1 = gr.Textbox(label="เส้นทางไฟล์โมเดล (Model Path)", value="", interactive=True)
                         but8 = gr.Button("🔎 ตรวจสอบ (Check Info)", variant="primary")
-                        info6 = gr.Textbox(label="รายละเอียด (Details)", value="", max_lines=8)
+                        info6 = gr.Textbox(
+                            label="รายละเอียดโมเดล (Inspect Console)",
+                            value=PoliteLogger.web_event("INFO", "พร้อมตรวจสอบข้อมูลภายในไฟล์โมเดล .pth", context="CKPT Inspect"),
+                            lines=5,
+                            max_lines=10,
+                            interactive=False,
+                            elem_classes=["delta-console-box"],
+                        )
                     but8.click(
-                        lambda p: show_info(_sanitize_path(p)),
+                        _ckpt_show_safe,
                         [ckpt_path1],
                         info6,
                         api_name="ckpt_show",
@@ -3100,29 +3735,148 @@ def build_ui(hub=None):
                         )
                         info___ = gr.Textbox(label="ข้อมูลโมเดล (Model Info)", value="", max_lines=8, interactive=True)
                         but9 = gr.Button("📥 ดึงโมเดล (Extract)", variant="primary")
-                        info7 = gr.Textbox(label="สถานะ (Status)", value="", max_lines=8)
-                        ckpt_path2.change(change_info_, [ckpt_path2], [sr__, if_f0__, version_1])
+                        info7 = gr.Textbox(
+                            label="สถานะการดึงโมเดลย่อย (Extract Console)",
+                            value=PoliteLogger.web_event("INFO", "พร้อมดึงโมเดล Inference ย่อยจากไฟล์ G_*.pth", context="CKPT Extract"),
+                            lines=5,
+                            max_lines=10,
+                            interactive=False,
+                            elem_classes=["delta-console-box"],
+                        )
+                        ckpt_path2.change(change_info_, [ckpt_path2], [sr__, if_f0__, version_1], queue=False)
                     but9.click(
-                        lambda p, nm, sr_v, f0_v, inf, ver: extract_small_model(
-                            _sanitize_path(p), nm, sr_v, f0_v, inf, ver
-                        ),
+                        _ckpt_extract_safe,
                         [ckpt_path2, save_name, sr__, if_f0__, info___, version_1],
                         info7,
                         api_name="ckpt_extract",
                     )
 
+                with gr.Group():
+                    gr.Markdown("### 🔄 แปลงไฟล์ Acoustic Model (.ckpt) เป็นโมเดลสกุล (.pth)")
+                    gr.Markdown("รองรับทั้งไฟล์ **DiffSinger Acoustic Model (`.ckpt`)** และ **RVC Generator (`.ckpt`)** โดยตัดข้อมูลเทรนส่วนเกินและบันทึกเป็น `.pth` แบบ Atomic พร้อมรีเฟรชรายการโมเดลให้อัตโนมัติ")
+                    with gr.Row():
+                        acoustic_ckpt_path = gr.Textbox(
+                            label="เส้นทางไฟล์ Acoustic Model (.ckpt)",
+                            placeholder="เช่น DiffSinger/checkpoints/MySinger/model_ckpt_steps_10000.ckpt",
+                            value="",
+                            interactive=True,
+                        )
+                        acoustic_save_name = gr.Textbox(
+                            label="ชื่อบันทึกไฟล์โมเดล (.pth)",
+                            placeholder="เว้นว่างเพื่อใช้ชื่อเดียวกับไฟล์ .ckpt ต้นฉบับ",
+                            value="",
+                            interactive=True,
+                        )
+                        acoustic_out_dir = gr.Textbox(
+                            label="โฟลเดอร์ปลายทาง (เว้นว่าง = assets/weights)",
+                            placeholder="assets/weights",
+                            value="",
+                            interactive=True,
+                        )
+                    with gr.Row():
+                        acoustic_sr = gr.Radio(
+                            label="อัตราสุ่มตัวอย่าง (Sample Rate)",
+                            choices=["32k", "40k", "44.1k", "48k"],
+                            value="44.1k",
+                            interactive=True,
+                        )
+                        acoustic_f0 = gr.Radio(
+                            label="ชี้นำระดับเสียง? (Pitch Guidance?)",
+                            choices=["1", "0"],
+                            value="1",
+                            interactive=True,
+                        )
+                        acoustic_ver = gr.Radio(
+                            label="เวอร์ชัน (Version)",
+                            choices=["v2", "v1"],
+                            value="v2",
+                            interactive=True,
+                        )
+                        acoustic_info = gr.Textbox(
+                            label="คำอธิบายโมเดล (Model Info)",
+                            value="",
+                            interactive=True,
+                        )
+                    with gr.Row():
+                        but_acoustic_ckpt = gr.Button("🔄 แปลง Acoustic Model (.ckpt) -> (.pth)", variant="primary")
+                        info_acoustic_ckpt = gr.Textbox(
+                            label="สถานะการแปลง Acoustic Model (.ckpt -> .pth Console)",
+                            value=PoliteLogger.web_event("INFO", "พร้อมแปลงไฟล์ Acoustic Model (.ckpt) เป็นโมเดลสกุล .pth", context="Acoustic CKPT->PTH"),
+                            lines=6,
+                            max_lines=12,
+                            interactive=False,
+                            elem_classes=["delta-console-box"],
+                        )
+                    but_acoustic_ckpt.click(
+                        _convert_acoustic_ckpt_safe,
+                        [acoustic_ckpt_path, acoustic_save_name, acoustic_out_dir, acoustic_sr, acoustic_f0, acoustic_ver, acoustic_info],
+                        info_acoustic_ckpt,
+                        api_name="ckpt_acoustic_to_pth",
+                    ).then(
+                        fn=change_choices,
+                        inputs=[],
+                        outputs=_all_choice_outputs,
+                        queue=False,
+                    )
+
             with gr.TabItem("ส่งออก ONNX สำหรับ RVC (ONNX Export)"):
-                gr.Markdown("## การแปลงโมเดล RVC เป็นไฟล์ ONNX")
-                gr.Markdown("แปลงไฟล์โมเดล `.pth` ของ RVC เป็น `.onnx` เพื่อนำไปใช้งานภายนอกได้ทันที")
+                gr.Markdown("## การแปลงและเรนเดอร์โมเดล RVC เป็นไฟล์ ONNX (2 รูปแบบ)")
+                gr.Markdown(
+                    "- **แบบที่ 1:** เรนเดอร์มาใช้ธรรมดา (ได้ไฟล์ `.onnx` มาตรฐานสำหรับ RVC / ONNX Runtime)\n"
+                    "- **แบบที่ 2:** เรนเดอร์เพื่อนำไปใช้กับ **Variance ของ DiffSinger AI** พร้อมสร้างไฟล์ **`<ชื่อนักร้อง>.emb`** และ **`dsconfig.yaml`** ที่มีฟังก์ชัน DiffSinger AI ครบครัน"
+                )
+                with gr.Row():
+                    onnx_export_mode = gr.Radio(
+                        label="เลือกรูปแบบการส่งออก ONNX (Export Mode)",
+                        choices=[ONNX_MODE_STANDARD, ONNX_MODE_DS_VARIANCE],
+                        value=ONNX_MODE_STANDARD,
+                        interactive=True,
+                    )
                 with gr.Row():
                     ckpt_dir = gr.Textbox(label="1. เส้นทางโมเดล RVC (.pth)", value="", interactive=True)
+                    onnx_dir = gr.Textbox(label="2. พาทส่งออกไฟล์ (.onnx) หรือโฟลเดอร์ปลายทาง", value="", interactive=True)
+                with gr.Row(visible=False) as ds_variance_opts_row:
+                    onnx_singer_name = gr.Textbox(
+                        label="ชื่อนักร้องสำหรับไฟล์ .emb (เช่น ชื่อนักร้อง -> ชื่อนักร้อง.emb)",
+                        placeholder="ระบุชื่อนักร้อง (เว้นว่างจะใช้ชื่อไฟล์ .pth ต้นทาง)",
+                        value="",
+                        interactive=True,
+                    )
+                    onnx_speaker_id = gr.Number(
+                        label="หมายเลขผู้พูด (Speaker ID)",
+                        value=0,
+                        precision=0,
+                        interactive=True,
+                    )
+                    onnx_hidden_size = gr.Dropdown(
+                        label="ขนาดมิติเวกเตอร์ .emb (DiffSinger Hidden Size)",
+                        choices=[256, 384, 512],
+                        value=256,
+                        interactive=True,
+                    )
+                onnx_export_mode.change(
+                    fn=lambda m: gr.update(visible=("Variance" in str(m or ""))),
+                    inputs=[onnx_export_mode],
+                    outputs=[ds_variance_opts_row],
+                    queue=False,
+                )
                 with gr.Row():
-                    onnx_dir = gr.Textbox(label="2. พาทส่งออกไฟล์ (.onnx)", value="", interactive=True)
-                with gr.Row():
-                    infoOnnx = gr.Label(label="สถานะ (Status)")
+                    infoOnnx = gr.Textbox(
+                        label="สถานะการส่งออก ONNX (ONNX Export Console)",
+                        value=PoliteLogger.web_event("INFO", "พร้อมส่งออกโมเดล RVC (.pth) เป็นไฟล์ ONNX — เลือกรูปแบบที่ 1 (ธรรมดา) หรือรูปแบบที่ 2 (DiffSinger AI Variance + .emb)", context="ONNX Export"),
+                        lines=7,
+                        max_lines=14,
+                        interactive=False,
+                        elem_classes=["delta-console-box"],
+                    )
                 with gr.Row():
                     butOnnx = gr.Button("🚀 เริ่มส่งออกโมเดล ONNX (Export Model)", variant="primary")
-                butOnnx.click(export_onnx, [ckpt_dir, onnx_dir], infoOnnx, api_name="export_onnx")
+                butOnnx.click(
+                    export_onnx,
+                    [ckpt_dir, onnx_dir, onnx_export_mode, onnx_singer_name, onnx_speaker_id, onnx_hidden_size],
+                    infoOnnx,
+                    api_name="export_onnx",
+                )
 
         # กู้คืนข้อมูลที่กรอกชุดล่าสุด + ดึงสถานะงานพื้นหลังทั้งหมดอัตโนมัติเมื่อเปิดหน้าเว็บใหม่
         def _restore_session_and_jobs():
@@ -3181,18 +3935,21 @@ def _launch_standalone_ui():
     """เปิดหน้า UI แบบ Standalone (ใช้เฉพาะกรณีไม่มี staff.py หรือระบุ --standalone-ui)"""
     app = build_ui(_staff_hub)
     try:
-        queued_app = app.queue(default_concurrency_limit=8, max_size=64)
+        queued_app = app.queue(default_concurrency_limit=12, max_size=64, status_update_rate=0.1)
     except TypeError:
         try:
-            queued_app = app.queue(concurrency_count=8, max_size=64)
+            queued_app = app.queue(concurrency_count=12, max_size=64, status_update_rate=0.1)
         except TypeError:
             try:
-                queued_app = app.queue(max_size=64)
+                queued_app = app.queue(concurrency_count=12, max_size=64)
             except TypeError:
-                queued_app = app.queue()
+                try:
+                    queued_app = app.queue(max_size=64)
+                except TypeError:
+                    queued_app = app.queue()
 
     target_port = _find_available_port(int(getattr(config, "listen_port", 9378) or 9378))
-    logger.info(f"[INF] Launching RVC WebUI v6.1 (Standalone) on port {target_port}...")
+    logger.info(f"[INF] Launching RVC WebUI v6.2 (Standalone) on port {target_port}...")
 
     if config.iscolab:
         queued_app.launch(share=True)

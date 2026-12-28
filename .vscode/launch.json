@@ -1,4 +1,4 @@
-// File: .vscode/launch.json | Version: 1.1
+// File: .vscode/launch.json | Version: 1.2
 // Made And Checked By DELTA SYNTH & Gemini AI
 // Original by ท่านเดลต้า
 {
@@ -28,7 +28,7 @@
                 "no_proxy": "localhost,127.0.0.1,0.0.0.0,::1",
                 "GRADIO_ANALYTICS_ENABLED": "False",
                 "weight_root": "${workspaceFolder}/assets/weights",
-                "index_root": "${workspaceFolder}/logs",
+                "index_root": "${workspaceFolder}/assets/indices",
                 "weight_uvr5_root": "${workspaceFolder}/assets/uvr5_weights",
                 "rmvpe_root": "${workspaceFolder}/assets/rmvpe"
             }

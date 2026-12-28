@@ -1,9 +1,9 @@
 @echo off
 chcp 65001 >nul
 :: ==============================================================================
-:: 1. Date     : 20/12/2569 BE (20 December 2026 CE)
+:: 1. Date     : 28/12/2569 BE (28 December 2026 CE)
 :: 2. File     : Install-File.bat
-:: 3. Version  : 2.5 (Python 3.10/3.12 Zero-Defect Auto Installer & Repair Suite)
+:: 3. Version  : 2.6 (Python 3.10/3.12 Zero-Defect Auto Installer & Repair Suite)
 :: 4. Credits  : Made And Checked By DELTA SYNTH [Patiphat Wongyai] & All Code Agentic AI Engine
 ::               [ Original by "RVC-Project" ]
 :: 5. Location : Install-File.bat (Project Root Directory)
@@ -22,6 +22,7 @@ chcp 65001 >nul
 ::            (6) Use short TEMP/TMP (%ROOT_DIR%\tmp_pip) + pyworld-prebuilt +
 ::                binary-only onnxsim/onnxslim fallback (fixes WinError 206 & MSVC).
 ::            (7) Persist full pip output and step status to logs\Install_File.log.
+::    - v2.6: Relax httpx cap to <1.0.0 for google-genai>=2.33.0 & OpenRouter compatibility.
 :: ==============================================================================
 
 setlocal EnableExtensions DisableDelayedExpansion
@@ -169,7 +170,7 @@ if errorlevel 1 (
     exit /b 1
 )
 
-"%PYTHON_EXE%" -m pip install --prefer-binary "numpy==1.26.4" "ml_dtypes>=0.5.4,<0.6.0" "pyworld-prebuilt>=0.3.4" "httpx>=0.24.1,<0.28.0" >>"%INSTALL_LOG%" 2>&1
+"%PYTHON_EXE%" -m pip install --prefer-binary "numpy==1.26.4" "ml_dtypes>=0.5.4,<0.6.0" "pyworld-prebuilt>=0.3.4" "httpx>=0.24.1,<1.0.0" >>"%INSTALL_LOG%" 2>&1
 if errorlevel 1 (
     echo [WARNING] Pre-built helper wheels returned a warning; see logs\Install_File.log.
     >>"%INSTALL_LOG%" echo [WARNING] Helper wheels returned warning.

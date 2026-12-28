@@ -1,9 +1,9 @@
 @echo off
 chcp 65001 >nul
 REM ==============================================================================
-REM 1. Date        : 23/12/2569 BE (23 December 2026 CE)
+REM 1. Date        : 28/12/2569 BE (28 December 2026 CE)
 REM 2. File Name   : fix_pip_env.bat
-REM 3. Version     : v1.1
+REM 3. Version     : v1.2
 REM 4. Target Path : fix_pip_env.bat (Project Root Directory)
 REM 5. Credit      : Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
 REM                  Original by Patiphat Wongyai (Delta) & RVC-Project
@@ -88,7 +88,7 @@ echo.
 
 REM Step 3: Align HTTP stack, NumPy 1.26.4, and pre-built PyAV
 echo [3/4] Aligning httpx/h11, NumPy 1.26.4, and pre-built PyAV...
-"%PYTHON_EXE%" -m pip install %PIP_COMMON% --prefer-binary --upgrade-strategy only-if-needed "numpy==1.26.4" "ml_dtypes>=0.5.4,<0.6.0" "httpx>=0.27.0,<0.28.0" "h11>=0.16.0" >>"%LOG_FILE%" 2>&1
+"%PYTHON_EXE%" -m pip install %PIP_COMMON% --prefer-binary --upgrade-strategy only-if-needed "numpy==1.26.4" "ml_dtypes>=0.5.4,<0.6.0" "httpx>=0.27.0,<1.0.0" "h11>=0.16.0" >>"%LOG_FILE%" 2>&1
 "%PYTHON_EXE%" -m pip install %PIP_COMMON% --only-binary=:all: "av>=12.0.0,<16" >>"%LOG_FILE%" 2>&1
 echo [OK] Core runtime wheels aligned.
 echo.

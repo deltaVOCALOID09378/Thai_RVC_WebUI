@@ -1,8 +1,8 @@
 @echo off
 REM ==============================================================================
-REM 1. Date     : 27/12/2569 BE (27 December 2026 CE)
+REM 1. Date     : 28/12/2569 BE (28 December 2026 CE)
 REM 2. File     : Start-The-Program.bat
-REM 3. Version  : 3.2
+REM 3. Version  : 3.3
 REM 4. Credits  : Made And Checked By DELTA SYNTH [Patiphat Wongyai] & All Code Agentic AI Engine
 REM               Original by "RVC-Project"
 REM 5. Location : Start-The-Program.bat (Project Root Directory)
@@ -20,6 +20,8 @@ REM    - v3.2: Boot separated Staff Backend Hub (staff.py) as primary server &
 REM            tool coordinator on Port 9378 (with /staff live status dashboard,
 REM            Program.py live Hot-Reload without server restart, and DiffSinger
 REM            AI Dual-Server companion on Port 20320); keep Program.py fallback.
+REM    - v3.3: Relax httpx cap to <1.0.0 in quick-repair to stay compatible with
+REM            google-genai>=2.33.0 (httpx 0.29.x) and OpenRouter helper.
 REM ==============================================================================
 
 setlocal EnableExtensions DisableDelayedExpansion
@@ -34,7 +36,7 @@ title DELTA SYNTH - Staff Backend Hub (Port 9378) + DiffSinger AI Companion (Por
 if not exist "%ROOT_DIR%\logs" mkdir "%ROOT_DIR%\logs" >nul 2>&1
 if not exist "%ROOT_DIR%\logs\session_backups" mkdir "%ROOT_DIR%\logs\session_backups" >nul 2>&1
 set "LOG_FILE=%ROOT_DIR%\logs\start_the_program.log"
->>"%LOG_FILE%" echo [START] %date% %time% - Launching Start-The-Program.bat (v3.2)
+>>"%LOG_FILE%" echo [START] %date% %time% - Launching Start-The-Program.bat (v3.3)
 
 set "PYTHONHOME="
 set "PYTHONPATH="
@@ -66,7 +68,7 @@ set "RVC_PORT=9378"
 set "DIFFSINGER_PORT=20320"
 
 echo =====================================================================
-echo   Starting DELTA SYNTH Staff Backend Hub + RVC WebUI (v3.2)...
+echo   Starting DELTA SYNTH Staff Backend Hub + RVC WebUI (v3.3)...
 echo   Decoupled Server (staff.py) ^| Hot-Reload UI (Program.py)
 echo   Dual-Server Ready: RVC :%RVC_PORT% + DiffSinger AI :%DIFFSINGER_PORT%
 echo =====================================================================
@@ -121,7 +123,7 @@ if errorlevel 1 (
     "%PYTHON_EXE%" -m pip --version >>"%LOG_FILE%" 2>&1
     if errorlevel 1 "%PYTHON_EXE%" -m ensurepip --upgrade >>"%LOG_FILE%" 2>&1
     "%PYTHON_EXE%" -m pip install --no-cache-dir --ignore-installed --prefer-binary "setuptools>=77.0.3,<81" "backports.tarfile>=1.2.0" >>"%LOG_FILE%" 2>&1
-    "%PYTHON_EXE%" -m pip install --prefer-binary --ignore-installed "numpy==1.26.4" "ml_dtypes>=0.5.4,<0.6.0" "httpx>=0.24.1,<0.28.0" >>"%LOG_FILE%" 2>&1
+    "%PYTHON_EXE%" -m pip install --prefer-binary --ignore-installed "numpy==1.26.4" "ml_dtypes>=0.5.4,<0.6.0" "httpx>=0.24.1,<1.0.0" >>"%LOG_FILE%" 2>&1
     "%PYTHON_EXE%" -m pip install --only-binary=:all: "av>=12.0.0,<16" >>"%LOG_FILE%" 2>&1
 
     "%PYTHON_EXE%" -c "import pkg_resources, numpy, numba, librosa, gradio, av, torch, faiss, fairseq; assert hasattr(pkg_resources, 'resource_filename'); assert int(numpy.__version__.split('.')[0]) < 2" >nul 2>&1

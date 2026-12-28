@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 # ==============================================================================
-# 1. Date     : 03/12/2569 BE (03 December 2026 CE)
+# 1. Date     : 28/12/2569 BE (28 December 2026 CE)
 # 2. File     : gemini_live_assistant.py
-# 3. Version  : 1.0.0 (DELTA SYNTH Gemini 3.8 Live API Real-Time Vocal Studio Bridge)
+# 3. Version  : 1.1.0 (DELTA SYNTH Gemini Live + OpenRouter Unified AI Studio Bridge)
 # 4. Credits  : Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
 #               Original by Patiphat Wongyai (Delta)
-# 5. Location : E:\Thai_RVC_WebUI_v.1.1\tools\gemini_live_assistant.py
+# 5. Location : tools/gemini_live_assistant.py
 # 6. Changes  :
 #    - [v1.0.0] สร้างโมดูลเชื่อมต่อ Gemini Live API รุ่นล่าสุดผ่าน google-genai >= 2.3.0
 #               รองรับ gemini-3.8-live (โต้ตอบเสียงสด), gemini-3.8-live-extended-thinking
@@ -13,6 +13,8 @@
 #               gemini-3.5-transcribe-live (ถอดเสียงคำร้องสด + Hybrid VAD),
 #               และ gemini-3.5-live-translate-preview (แปลเสียงร้อง/พูดสด 70+ ภาษา)
 #    - [v1.0.0] มาตรฐาน Zero Data Exposure: อ่าน GEMINI_API_KEY จาก Environment Variable เท่านั้น
+#    - [v1.1.0] เพิ่ม OpenRouterStudioHelper (ใช้ httpx ที่มีอยู่แล้ว, อ่าน OPENROUTER_API_KEY)
+#               และ UnifiedStudioAIHub เพื่อสลับ/สำรองการทำงานระหว่าง Gemini และ OpenRouter อัตโนมัติ
 # ==============================================================================
 
 from __future__ import annotations
@@ -32,6 +34,10 @@ MODEL_LIVE_VOICE = "gemini-3.8-live"
 MODEL_LIVE_THINKING = "gemini-3.8-live-extended-thinking"
 MODEL_LIVE_TRANSCRIBE = "gemini-3.5-transcribe-live"
 MODEL_LIVE_TRANSLATE = "gemini-3.5-live-translate-preview"
+MODEL_GEMINI_TEXT_DEFAULT = "gemini-flash-latest"
+
+OPENROUTER_API_BASE = "https://openrouter.ai/api/v1/chat/completions"
+OPENROUTER_MODEL_DEFAULT = os.environ.get("OPENROUTER_MODEL", "openrouter/auto").strip() or "openrouter/auto"
 
 DEFAULT_STUDIO_INSTRUCTION = (
     "คุณคือผู้ช่วยวิศวกรเสียง AI ประจำสตูดิโอ DELTA SYNTH (Thai RVC & DiffSinger AI) "
@@ -304,12 +310,191 @@ class GeminiLiveStudioBridge:
         }
 
 
+def resolve_openrouter_api_key(explicit_key: Optional[str] = None) -> str:
+    """
+    อ่าน OpenRouter API Key อย่างปลอดภัยจาก Environment Variable (ไม่ฮาร์ดโค้ดในซอร์สโค้ด)
+    Resolve OPENROUTER_API_KEY securely from explicit argument or environment variables.
+    """
+    key = (explicit_key or os.environ.get("OPENROUTER_API_KEY") or "").strip()
+    if not key:
+        raise ValueError(
+            "ไม่พบ OPENROUTER_API_KEY ในตัวแปรสภาพแวดล้อม กรุณาตั้งค่าด้วยคำสั่ง "
+            'setx OPENROUTER_API_KEY "<YOUR_OPENROUTER_KEY>" แล้วเปิดหน้าต่างใหม่'
+        )
+    return key
+
+
+class OpenRouterStudioHelper:
+    """
+    ผู้ช่วยเชื่อมต่อ OpenRouter API (OpenAI-Compatible Chat Completions) สำหรับ DELTA SYNTH
+    OpenRouter helper using already-installed httpx with zero extra dependencies.
+    """
+
+    def __init__(
+        self,
+        api_key: Optional[str] = None,
+        model: Optional[str] = None,
+        system_instruction: str = DEFAULT_STUDIO_INSTRUCTION,
+        timeout_sec: float = 45.0,
+    ) -> None:
+        self._api_key = resolve_openrouter_api_key(api_key)
+        self.model = (model or os.environ.get("OPENROUTER_MODEL") or OPENROUTER_MODEL_DEFAULT).strip()
+        self.system_instruction = system_instruction
+        self.timeout_sec = max(5.0, float(timeout_sec))
+
+    @staticmethod
+    def is_configured(explicit_key: Optional[str] = None) -> bool:
+        """ตรวจว่าตั้งค่า OPENROUTER_API_KEY ไว้แล้วหรือไม่"""
+        return bool((explicit_key or os.environ.get("OPENROUTER_API_KEY") or "").strip())
+
+    def chat(
+        self,
+        prompt: str,
+        model: Optional[str] = None,
+        temperature: float = 0.4,
+        max_tokens: int = 1024,
+    ) -> Dict[str, object]:
+        """
+        ส่งคำถามไปยัง OpenRouter API และคืนข้อความคำตอบพร้อมชื่อโมเดลที่ใช้จริง
+        Send a studio prompt to OpenRouter and return reply text + provider metadata.
+        """
+        text = (prompt or "").strip()
+        if not text:
+            raise ValueError("Prompt ต้องไม่เป็นค่าว่าง")
+
+        import httpx
+
+        target_model = (model or self.model).strip() or OPENROUTER_MODEL_DEFAULT
+        headers = {
+            "Authorization": f"Bearer {self._api_key}",
+            "Content-Type": "application/json",
+            "HTTP-Referer": "https://github.com/deltaVOCALOID09378/Thai_RVC_WebUI",
+            "X-Title": "DELTA SYNTH Thai_RVC_WebUI",
+        }
+        payload = {
+            "model": target_model,
+            "messages": [
+                {"role": "system", "content": self.system_instruction},
+                {"role": "user", "content": text},
+            ],
+            "temperature": float(temperature),
+            "max_tokens": int(max_tokens),
+        }
+        with httpx.Client(timeout=self.timeout_sec) as client:
+            resp = client.post(OPENROUTER_API_BASE, headers=headers, json=payload)
+            resp.raise_for_status()
+            data = resp.json()
+
+        choices = data.get("choices") or []
+        reply = ""
+        if choices and isinstance(choices[0], dict):
+            msg = choices[0].get("message") or {}
+            reply = str(msg.get("content") or "").strip()
+        return {
+            "provider": "openrouter",
+            "model": str(data.get("model") or target_model),
+            "reply": reply,
+        }
+
+
+class UnifiedStudioAIHub:
+    """
+    ศูนย์กลางประสานงานผู้ช่วย AI ระหว่าง Gemini และ OpenRouter พร้อมสลับสำรองอัตโนมัติ
+    Unified AI router supporting Gemini (google-genai) and OpenRouter with automatic failover.
+    """
+
+    def __init__(
+        self,
+        gemini_api_key: Optional[str] = None,
+        openrouter_api_key: Optional[str] = None,
+        system_instruction: str = DEFAULT_STUDIO_INSTRUCTION,
+    ) -> None:
+        self._gemini_key = (
+            gemini_api_key or os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or ""
+        ).strip()
+        self._openrouter_key = (openrouter_api_key or os.environ.get("OPENROUTER_API_KEY") or "").strip()
+        self.system_instruction = system_instruction
+
+    def status(self) -> Dict[str, object]:
+        """คืนสถานะความพร้อมของทั้ง Gemini และ OpenRouter โดยไม่เปิดเผยค่า API Key"""
+        return {
+            "gemini_configured": bool(self._gemini_key),
+            "openrouter_configured": bool(self._openrouter_key),
+            "gemini_text_model": MODEL_GEMINI_TEXT_DEFAULT,
+            "openrouter_model": os.environ.get("OPENROUTER_MODEL", OPENROUTER_MODEL_DEFAULT),
+        }
+
+    def _ask_gemini_text(self, prompt: str, model: Optional[str] = None) -> Dict[str, object]:
+        genai, types = _load_genai()
+        client = genai.Client(api_key=resolve_api_key(self._gemini_key))
+        target_model = (model or MODEL_GEMINI_TEXT_DEFAULT).strip()
+        resp = client.models.generate_content(
+            model=target_model,
+            contents=prompt,
+            config=types.GenerateContentConfig(system_instruction=self.system_instruction),
+        )
+        return {
+            "provider": "gemini",
+            "model": target_model,
+            "reply": str(getattr(resp, "text", "") or "").strip(),
+        }
+
+    def ask(
+        self,
+        prompt: str,
+        prefer: str = "auto",
+        model: Optional[str] = None,
+    ) -> Dict[str, object]:
+        """
+        ส่งคำถามให้ผู้ช่วย AI โดยเลือกผู้ให้บริการหลักและสลับสำรองอัตโนมัติเมื่อเกิดข้อผิดพลาด
+        Route prompt to OpenRouter or Gemini with automatic fallback.
+        """
+        text = (prompt or "").strip()
+        if not text:
+            raise ValueError("Prompt ต้องไม่เป็นค่าว่าง")
+
+        pref = (prefer or "auto").strip().lower()
+        if pref == "openrouter":
+            order = ["openrouter", "gemini"]
+        elif pref == "gemini":
+            order = ["gemini", "openrouter"]
+        else:
+            order = ["openrouter", "gemini"] if self._openrouter_key else ["gemini", "openrouter"]
+
+        errors: List[str] = []
+        for provider in order:
+            if provider == "openrouter" and self._openrouter_key:
+                try:
+                    helper = OpenRouterStudioHelper(
+                        api_key=self._openrouter_key,
+                        model=model,
+                        system_instruction=self.system_instruction,
+                    )
+                    return helper.chat(text, model=model)
+                except Exception as exc:
+                    errors.append(f"OpenRouter: {type(exc).__name__}: {exc}")
+            elif provider == "gemini" and self._gemini_key:
+                try:
+                    return self._ask_gemini_text(text, model=model if pref == "gemini" else None)
+                except Exception as exc:
+                    errors.append(f"Gemini: {type(exc).__name__}: {exc}")
+
+        if not self._gemini_key and not self._openrouter_key:
+            raise RuntimeError(
+                "ยังไม่ได้ตั้งค่า GEMINI_API_KEY หรือ OPENROUTER_API_KEY ใน Environment Variable"
+            )
+        raise RuntimeError("ไม่สามารถเรียกผู้ช่วย AI ได้: " + " | ".join(errors))
+
+
 if __name__ == "__main__":
     print(
-        f"[DELTA SYNTH] Gemini Live Studio Bridge v1.0.0 ready.\n"
-        f"  Voice Model      : {MODEL_LIVE_VOICE}\n"
-        f"  Thinking Model   : {MODEL_LIVE_THINKING}\n"
-        f"  Transcribe Model : {MODEL_LIVE_TRANSCRIBE}\n"
-        f"  Translate Model  : {MODEL_LIVE_TRANSLATE}\n"
-        f"  API Key Status   : {'CONFIGURED' if (os.environ.get('GEMINI_API_KEY') or os.environ.get('GOOGLE_API_KEY')) else 'NOT SET (set GEMINI_API_KEY)'}"
+        f"[DELTA SYNTH] Unified Gemini + OpenRouter Studio Bridge v1.1.0 ready.\n"
+        f"  Voice Model        : {MODEL_LIVE_VOICE}\n"
+        f"  Thinking Model     : {MODEL_LIVE_THINKING}\n"
+        f"  Transcribe Model   : {MODEL_LIVE_TRANSCRIBE}\n"
+        f"  Translate Model    : {MODEL_LIVE_TRANSLATE}\n"
+        f"  Gemini Text Model  : {MODEL_GEMINI_TEXT_DEFAULT}\n"
+        f"  OpenRouter Model   : {os.environ.get('OPENROUTER_MODEL', OPENROUTER_MODEL_DEFAULT)}\n"
+        f"  Gemini Key Status  : {'CONFIGURED' if (os.environ.get('GEMINI_API_KEY') or os.environ.get('GOOGLE_API_KEY')) else 'NOT SET (setx GEMINI_API_KEY ...)'}\n"
+        f"  OpenRouter Status  : {'CONFIGURED' if os.environ.get('OPENROUTER_API_KEY') else 'NOT SET (setx OPENROUTER_API_KEY ...)'}"
     )

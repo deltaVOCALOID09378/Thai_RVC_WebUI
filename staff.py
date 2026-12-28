@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # ==============================================================================
-# 1. Date     : 27/12/2569 BE (27 December 2026 CE)
+# 1. Date     : 28/12/2569 BE (28 December 2026 CE)
 # 2. File     : staff.py
-# 3. Version  : 1.1
+# 3. Version  : 1.4
 # 4. Credits  : Made And Checked By DELTA SYNTH [Patiphat Wongyai] & All Code Agentic AI Engine
 #               Original by DELTA SYNTH Architecture
 # 5. Location : staff.py (Project Root Directory)
@@ -13,6 +13,15 @@
 #    - [v1.1] Set StaffHub.initialized flag so Program.py attaches without duplicating VC/VRAM,
 #             add SubprocessCoordinator.terminate_all alias to prevent cancel AttributeError,
 #             and align default index_root to assets/indices per AGENTS.md §21.
+#    - [v1.2] Fix unresponsive Gradio notifications/queued events in DynamicGradioASGIHost:
+#             properly handle ASGI lifespan.startup/shutdown, start Gradio blocks.startup_events()
+#             on the running uvicorn loop both at boot and after every Hot-Reload, close old
+#             queue tasks on reload to prevent leaks, and debounce file watcher reloads.
+#    - [v1.3] Tune Gradio queue status_update_rate=0.1 and concurrency_count=12 for
+#             sub-second (<1s) UI status streaming across all tabs.
+#    - [v1.4] Reserve DDP port 9379 in _find_available_port() to prevent DiffSinger DDP
+#             collisions, expose read-only Gemini/OpenRouter readiness in /api/staff/status
+#             and /staff dashboard, and escape ui_status HTML output.
 # ==============================================================================
 
 import argparse
@@ -22,6 +31,7 @@ import atexit
 from collections import deque
 from datetime import datetime
 import gc
+import html
 import importlib
 import logging
 import os
@@ -138,10 +148,10 @@ def _is_port_open(port: int, host: str = "127.0.0.1", timeout: float = 0.25) -> 
 
 
 def _is_port_free(port: int) -> bool:
-    if _is_port_open(port):
-        return False
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
             sock.bind(("127.0.0.1", int(port)))
             return True
     except OSError:
@@ -498,6 +508,12 @@ class StaffHub:
             "active_pids": self.subproc_mgr.active_pids(),
             "jobs_summary": job_summary,
             "tools_registered": sorted(self.tools.keys()),
+            "ai_providers": {
+                "gemini_configured": bool(
+                    (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip()
+                ),
+                "openrouter_configured": bool((os.environ.get("OPENROUTER_API_KEY") or "").strip()),
+            },
             "recent_events": self.get_recent_events(15),
         }
 
@@ -538,9 +554,51 @@ class DynamicGradioASGIHost:
         self.ui_file_path = os.path.join(hub.root_dir, f"{ui_module_name}.py")
         self._lock = threading.RLock()
         self._current_ui_asgi: Any = None
+        self._current_blocks: Any = None
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._last_mtime: float = self._read_mtime()
         self._watcher_stop = threading.Event()
         self.hub._reload_callback = self.reload_ui
+
+    def _close_blocks_queue(self, blocks: Any) -> None:
+        if blocks is None:
+            return
+        try:
+            if getattr(blocks, "enable_queue", False) and getattr(blocks, "_queue", None) is not None:
+                blocks._queue.close()
+        except Exception as exc:
+            self.hub.emit_status("WARN", f"Failed to close previous Gradio queue: {exc}", source="HotReload")
+
+    def _start_blocks_events(self, blocks: Any, mounted_app: Any = None) -> None:
+        if blocks is None or getattr(blocks, "_delta_startup_triggered", False):
+            return
+        try:
+            blocks.startup_events()
+            blocks._delta_startup_triggered = True
+            target_app = mounted_app if mounted_app is not None else self._current_ui_asgi
+            if target_app is not None:
+                for route in getattr(target_app, "routes", ()):
+                    inner_app = getattr(route, "app", None)
+                    if inner_app is not None and hasattr(inner_app, "startup_events_triggered"):
+                        inner_app.startup_events_triggered = True
+            self.hub.emit_status("OK", "Gradio queue and startup events active", source="HotReload")
+        except Exception as exc:
+            self.hub.emit_status("ERROR", f"Gradio startup_events() failed: {exc}", source="HotReload")
+
+    def _ensure_blocks_started_on_loop(self, blocks: Any, mounted_app: Any = None) -> None:
+        if blocks is None or getattr(blocks, "_delta_startup_triggered", False):
+            return
+        loop = self._loop
+        if loop is None or loop.is_closed():
+            return
+        try:
+            running_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            running_loop = None
+        if running_loop is loop:
+            self._start_blocks_events(blocks, mounted_app)
+        else:
+            loop.call_soon_threadsafe(self._start_blocks_events, blocks, mounted_app)
 
     def _read_mtime(self) -> float:
         try:
@@ -585,20 +643,28 @@ class DynamicGradioASGIHost:
 
                 blocks = ui_mod.build_ui(self.hub)
                 try:
-                    blocks = blocks.queue(default_concurrency_limit=8, max_size=64)
+                    blocks = blocks.queue(default_concurrency_limit=12, max_size=64, status_update_rate=0.1)
                 except TypeError:
                     try:
-                        blocks = blocks.queue(concurrency_count=8, max_size=64)
+                        blocks = blocks.queue(concurrency_count=12, max_size=64, status_update_rate=0.1)
                     except TypeError:
                         try:
-                            blocks = blocks.queue(max_size=64)
+                            blocks = blocks.queue(concurrency_count=12, max_size=64)
                         except TypeError:
-                            blocks = blocks.queue()
+                            try:
+                                blocks = blocks.queue(max_size=64)
+                            except TypeError:
+                                blocks = blocks.queue()
 
                 sub_app = FastAPI(title="DELTA RVC WebUI")
                 mounted = gr.mount_gradio_app(sub_app, blocks, path="/")
 
+                old_blocks = self._current_blocks
+                self._current_blocks = blocks
                 self._current_ui_asgi = mounted
+                if old_blocks is not None and old_blocks is not blocks:
+                    self._close_blocks_queue(old_blocks)
+                self._ensure_blocks_started_on_loop(blocks, mounted)
                 self._last_mtime = self._read_mtime()
                 self.hub.ui_reload_count += 1
                 self.hub.ui_last_reload = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -623,15 +689,18 @@ class DynamicGradioASGIHost:
                 return {"ok": False, "error": err_msg, "reload_count": self.hub.ui_reload_count}
 
     def start_watcher(self, interval_sec: float = 1.5) -> None:
-        """เฝ้าดูการบันทึกไฟล์ Program.py อัตโนมัติเพื่อ Hot-Reload UI ทันที"""
+        """เฝ้าดูการบันทึกไฟล์ Program.py อัตโนมัติพร้อม debounce เพื่อ Hot-Reload UI ทันที"""
 
         def _watch():
             while not self._watcher_stop.wait(interval_sec):
                 cur_mtime = self._read_mtime()
                 if cur_mtime > 0 and cur_mtime != self._last_mtime:
-                    self._last_mtime = cur_mtime
-                    # รอสั้นๆ เผื่อ Editor กำลังเขียนไฟล์ลงดิสก์ยังไม่เสร็จ
-                    time.sleep(0.35)
+                    # รอให้ไฟล์หยุดเปลี่ยนแปลง (debounce) กันการ reload ซ้ำซ้อนระหว่างบันทึกไฟล์
+                    time.sleep(0.45)
+                    stable_mtime = self._read_mtime()
+                    if stable_mtime != cur_mtime:
+                        continue
+                    self._last_mtime = stable_mtime
                     self.hub.emit_status("INFO", f"Detected update in {self.ui_module_name}.py -> auto Hot-Reloading UI...", source="Watcher")
                     self.reload_ui()
 
@@ -641,18 +710,44 @@ class DynamicGradioASGIHost:
         self._watcher_stop.set()
 
     async def __call__(self, scope, receive, send):
-        path = scope.get("path", "") if scope.get("type") in ("http", "websocket") else ""
+        scope_type = scope.get("type")
+        if scope_type == "lifespan":
+            self._loop = asyncio.get_running_loop()
+            while True:
+                message = await receive()
+                msg_type = message.get("type")
+                if msg_type == "lifespan.startup":
+                    with self._lock:
+                        cur_blocks = self._current_blocks
+                        cur_ui_app = self._current_ui_asgi
+                    if cur_blocks is not None:
+                        self._start_blocks_events(cur_blocks, cur_ui_app)
+                    await send({"type": "lifespan.startup.complete"})
+                elif msg_type == "lifespan.shutdown":
+                    with self._lock:
+                        cur_blocks = self._current_blocks
+                    self._close_blocks_queue(cur_blocks)
+                    await send({"type": "lifespan.shutdown.complete"})
+                    return
+
+        if scope_type in ("http", "websocket"):
+            if self._loop is None or self._loop.is_closed():
+                self._loop = asyncio.get_running_loop()
+        path = scope.get("path", "") if scope_type in ("http", "websocket") else ""
         if path == "/staff" or path.startswith("/staff/") or path.startswith("/api/staff/"):
             await self.staff_api_app(scope, receive, send)
             return
 
-        ui_app = self._current_ui_asgi
+        with self._lock:
+            ui_app = self._current_ui_asgi
+            cur_blocks = self._current_blocks
         if ui_app is None:
-            if scope.get("type") == "http":
+            if scope_type == "http":
+                safe_err = html.escape(str(self.hub.ui_last_error or ""))
                 body = (
                     f"<html><body style='background:#141418;color:#f0f0f0;font-family:sans-serif;padding:24px'>"
                     f"<h2>DELTA Staff Backend is ONLINE (UI Standby)</h2>"
-                    f"<p>Program.py could not be loaded: <code>{self.hub.ui_last_error}</code></p>"
+                    f"<p>Program.py could not be loaded: <code>{safe_err}</code></p>"
                     f"<p><a style='color:#ff6644' href='/staff'>Open Staff Backend Control Dashboard</a></p>"
                     f"</body></html>"
                 ).encode("utf-8")
@@ -665,6 +760,9 @@ class DynamicGradioASGIHost:
                 )
                 await send({"type": "http.response.body", "body": body})
             return
+
+        if cur_blocks is not None and not getattr(cur_blocks, "_delta_startup_triggered", False):
+            self._start_blocks_events(cur_blocks, ui_app)
 
         await ui_app(scope, receive, send)
 
@@ -709,8 +807,13 @@ def create_staff_api_app(hub: StaffHub):
     @api.get("/staff", response_class=HTMLResponse)
     def staff_dashboard():
         snap = hub.get_status_snapshot()
-        events_html = "\n".join(snap["recent_events"])
+        events_html = html.escape("\n".join(snap["recent_events"]))
+        err_html = html.escape(str(snap["ui_last_error"] or "None"))
+        ui_status_html = html.escape(str(snap["ui_status"] or "UNKNOWN"))
         ds_badge = "ONLINE" if snap["diffsinger_online"] else "STANDBY"
+        ai_info = snap.get("ai_providers", {})
+        gemini_badge = "READY" if ai_info.get("gemini_configured") else "NOT SET"
+        openrouter_badge = "READY" if ai_info.get("openrouter_configured") else "NOT SET"
         return HTMLResponse(
             f"""<!DOCTYPE html>
 <html lang="th"><head><meta charset="utf-8"><title>DELTA Staff Backend Hub</title>
@@ -722,12 +825,13 @@ body{{background:#111116;color:#f0f0f5;font-family:'Leelawadee UI',sans-serif;ma
 pre{{background:#0b0b0e;color:#9ef5a8;padding:12px;border-radius:6px;overflow-x:auto;font-family:Consolas,monospace;font-size:13px}}
 a{{color:#ff7755}}
 </style></head><body>
-<h1>🛡️ DELTA SYNTH — Staff Backend & Status Hub (v1.0)</h1>
+<h1>🛡️ DELTA SYNTH — Staff Backend & Status Hub (v1.4)</h1>
 <div class="card">
-  <p><b>RVC WebUI:</b> <a href="/" target="_blank">{snap['rvc_url']}</a> | <b>UI Status:</b> {snap['ui_status']} (Reloads: #{snap['ui_reload_count']})</p>
+  <p><b>RVC WebUI:</b> <a href="/" target="_blank">{snap['rvc_url']}</a> | <b>UI Status:</b> {ui_status_html} (Reloads: #{snap['ui_reload_count']})</p>
   <p><b>DiffSinger AI Companion:</b> <a href="{snap['diffsinger_url']}" target="_blank">{snap['diffsinger_url']}</a> [{ds_badge}]</p>
+  <p><b>AI Assistants:</b> Gemini [{gemini_badge}] | OpenRouter [{openrouter_badge}]</p>
   <p><b>Uptime:</b> {snap['uptime_sec']}s | <b>Active Tool PIDs:</b> {snap['active_pids']}</p>
-  <p><b>UI Last Error:</b> <code>{snap['ui_last_error'] or 'None'}</code></p>
+  <p><b>UI Last Error:</b> <code>{err_html}</code></p>
   <button class="btn" onclick="callApi('/api/staff/reload-ui')">🔄 Hot-Reload Program.py UI</button>
   <button class="btn2" onclick="callApi('/api/staff/diffsinger/start')">🎵 Start DiffSinger AI (:20320)</button>
   <button class="btn2" onclick="callApi('/api/staff/diffsinger/stop')">🛑 Stop DiffSinger AI</button>
@@ -769,7 +873,7 @@ def _parse_args():
 def main():
     global _GLOBAL_HUB
     args = _parse_args()
-    target_port = _find_available_port(args.port, reserved={args.diffsinger_port})
+    target_port = _find_available_port(args.port, reserved={args.diffsinger_port, 9379})
     hub = StaffHub(
         root_dir=NOW_DIR,
         rvc_port=target_port,

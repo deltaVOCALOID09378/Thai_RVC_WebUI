@@ -3,8 +3,9 @@
 # ==============================================================================
 # File: app.py
 # Path: tools\app.py
+# Date: 28/12/2569 BE (28 December 2026 CE)
 # Description: RVC WebUI Core Module / โมดูลระบบ RVC WebUI
-# Version: 2.1
+# Version: 2.3
 # Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
 # [ Original by "RVC-Project" ]
 # ==============================================================================
@@ -34,7 +35,16 @@ vc = VC(config)
 
 weight_root = os.getenv("weight_root", "assets/weights")
 weight_uvr5_root = os.getenv("weight_uvr5_root", "assets/uvr5_weights")
-index_root = os.getenv("index_root", "logs")
+_env_index_root = (os.getenv("index_root") or "").strip()
+_logs_root_norm = os.path.normcase(os.path.abspath(os.path.join(os.getcwd(), "logs")))
+if _env_index_root:
+    _env_norm = os.path.normcase(os.path.abspath(_env_index_root))
+    if _env_norm == _logs_root_norm or _env_norm.startswith(_logs_root_norm + os.sep):
+        index_root = "assets/indices"
+    else:
+        index_root = _env_index_root
+else:
+    index_root = "assets/indices"
 names = []
 hubert_model = None
 

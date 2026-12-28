@@ -98,3 +98,91 @@
   - ไฟล์ `.index` ทุกไฟล์ต้องอยู่ใน `assets/indices/<model_name>.index` เท่านั้น (`AGENTS.md §21`)
   - หากหน้าเว็บกำลังเปิดค้างอยู่ สามารถกดปุ่ม **⚡ รีโหลดหน้า UI ทันที (Hot-Reload)** หรือรีสตาร์ท `Start-The-Program.bat` เพื่อใช้งาน `Program.py` v6.1 + `staff.py` v1.1 ทันที
 - **บันทึกอ้างอิง:** `history/27-12-2026_23-28.น.md`
+
+## สถานะส่งต่องาน — 28-12-2026 เวลา 00:05 น.
+- **งานที่เสร็จในรอบนี้ (แก้ต้นเหตุ "การแจ้งเตือน ไม่ตอบสนอง"):**
+  1. **`staff.py` (v1.1 → v1.2):** แก้บั๊กวิกฤตใน `DynamicGradioASGIHost` ที่ไม่ส่งต่อ ASGI `lifespan` และไม่เรียก `blocks.startup_events()` ทำให้ **Gradio 3.34.0 queue worker (`_queue.start`) ไม่เคยเริ่มทำงาน** ส่งผลให้ปุ่มและการแจ้งเตือนที่ใช้คิวทั้งหมดค้างเงียบไม่ตอบสนอง
+     - รองรับ `lifespan.startup` (เรียก `blocks.startup_events()` บน uvicorn loop) และ `lifespan.shutdown` (ปิด `_queue`)
+     - เมื่อ Hot-Reload (`reload_ui()`) จะปิด queue ตัวเก่า (`_close_blocks_queue`) และสั่งเริ่ม queue ตัวใหม่บน loop เดิมทันทีผ่าน `call_soon_threadsafe` พร้อมเพิ่ม fallback ใน `__call__`
+     - เพิ่ม debounce `0.45s` ใน `start_watcher()` ป้องกันการ reload ซ้ำติดกันหลายรอบ
+  2. **`utils.py` (v3.4 → v3.5):** ปรับ `get_index_path_from_model()` ให้สแกนเฉพาะ `assets/indices/` ตามมาตรฐาน `AGENTS.md §21` (ยกเลิกการสแกน `logs/`)
+- **สถานะระบบ:** ✅ ผ่าน `py_compile` ครบ 5 ไฟล์, ผ่าน unit test `PoliteLogger`/`utils.py` v3.5 (รวม §21), และผ่านการทดสอบ ASGI `lifespan` + queue + live Hot-Reload ของ `staff.py` v1.2 บน `runtime\python.exe`
+- **จุดที่ผู้รับช่วงต่อต้องระวัง:**
+  - **ต้องรีสตาร์ทเซิร์ฟเวอร์ `staff.py` 1 ครั้ง** (PID `22096` ที่รันค้างอยู่ก่อนแก้โค้ดยังใช้โค้ด `staff.py` v1.1 เก่าในหน่วยความจำ) เพื่อให้ `DynamicGradioASGIHost` v1.2 เริ่มทำงานจริงบนพอร์ต `9378`
+  - ห้ามแก้ไขไฟล์ใดๆ ใน `runtime/` (`R-AGT-01`)
+  - สำรองไฟล์ก่อนแก้อยู่ที่ `_snapshots/28-12-2026_00-05/` (SHA-256 ตรงต้นฉบับครบทุกไฟล์)
+- **บันทึกอ้างอิง:** `history/28-12-2026_00-05.น.md`
+
+## สถานะส่งต่องาน — 28-12-2026 เวลา 07:10 น.
+- **งานที่เสร็จในรอบนี้ (`check-and-fix-all-bug2` ครบ Phase 0–8):**
+  1. สแกนไฟล์ในขอบเขตครบ `438/438` ไฟล์ (100%) และรัน `tools/verify_project_health.py` ตรวจ `765/765` ไฟล์ทั้งระบบ ผ่าน 0 Static Errors, 0 Core Import Errors, 0 Secrets, และ 0 การแก้ไขใน `runtime/`
+  2. **`update_runtime.bat` (v1.3 → v1.4):** แก้ไขบั๊กปลายบรรทัดเป็น Unix LF ล้วน ให้เป็น Windows **CRLF (`\r\n`)** สมบูรณ์ + 100% ASCII + UTF-8 without BOM (ผ่านครบทั้ง `11/11` ไฟล์ `.bat`)
+  3. **`tools/app.py` (v2.1 → v2.2):** ปรับค่าเริ่มต้น `index_root` จาก `"logs"` เป็น `"assets/indices"` พร้อมตัวกรองป้องกันการสแกน `logs/` ตามมาตรฐาน `AGENTS.md §21`
+  4. **`.vscode/settings.json` (v1.0 → v1.1) & `.vscode/launch.json` (v1.1 → v1.2):** ปรับ `index_root` จาก `${workspaceFolder}/logs` เป็น `${workspaceFolder}/assets/indices` ให้สอดคล้องกับ `AGENTS.md §21`
+  5. ซิงก์ `My_Mapping.md` (v1.4) ให้ตรงกับเวอร์ชันและรายการไฟล์จริงทั้งหมด พร้อมสำรองไฟล์ก่อนแก้ที่ `_snapshots/28-12-2026_07-10/` (SHA-256 ตรงต้นฉบับ 6/6 ไฟล์)
+- **สถานะระบบ:** 🟢 พร้อมใช้งานเต็มรูปแบบ (0 Critical, 0 Bugs, 0 Static Errors, 11/11 `.bat` ผ่านมาตรฐาน CRLF+ASCII, `runtime/` 0 การแก้ไข)
+- **งานค้างหรือเรื่องที่ต้องตัดสินใจ:**
+  - **พอร์ต 9378 ชนกัน (จาก `logs/staff_backend.log` เวลา 06:51 น.):** พบเซิร์ฟเวอร์เดิมค้างอยู่บนพอร์ต `9378` ทำให้ `staff.py` v1.2 สลับไปเปิดบนพอร์ต `9379` (ซึ่งชนกับพอร์ต DDP ของ DiffSinger) แนะนำให้ปิดหน้าต่าง/โปรเซสเดิมบน `9378` แล้วเปิด `Start-The-Program.bat` ใหม่เพื่อให้กลับไปรันที่ `9378` ตามปกติ
+  - **รายการ Ask-First (ยังไม่ได้ลบตามกฎความปลอดภัย):** ไฟล์ชอร์ตคัต `.gdoc` 3 ไฟล์ (`MASTER_PROMPT_THAI_RVC_DIFFSINGER.md.gdoc` และ 2 ไฟล์ใน `history/`) และไฟล์ประวัติซ้ำชื่อเก่าใน `history/` 3 คู่ (`007.md`, `009.md`, `010.md`) รวมถึงสคริปต์อ้างอิงเดิม `tools/infer/train-index*.py` — คงไว้ทั้งหมดจนกว่าท่านเดลต้าจะสั่งให้เก็บกวาด
+- **จุดที่ผู้รับช่วงต่อต้องระวัง:**
+  - ห้ามแก้ไขไฟล์ใดๆ ใน `runtime/` (`R-AGT-01`) และห้ามติดตั้งแพ็กเกจเพิ่มโดยไม่ขออนุญาต (`ruff`/`mypy`/`pytest` ไม่ได้ติดตั้งใน `runtime`)
+  - ไฟล์ `.index` ทุกไฟล์ต้องอยู่เฉพาะใน `assets/indices/<model_name>.index` เท่านั้น (`AGENTS.md §21`)
+- **บันทึกอ้างอิง:** `history/28-12-2026_07-10.น.md`
+
+## สถานะส่งต่องาน — 28-12-2026 เวลา 08:35 น.
+- **งานที่เสร็จในรอบนี้ (`check-and-fix-all-bug2` ครบ Phase 0–8 — อัปเกรดกล่องดำ WebUI, แยกสถานะ CMD และปรับความเร็วตอบสนอง < 1 วินาที):**
+  1. **`utils.py` (v3.5 → v3.6):** เพิ่ม `PoliteLogger.web_event(...)` สำหรับกล่องดำ WebUI โดยเฉพาะ (ไม่สแปม CMD), เพิ่มสัญลักษณ์ `[STP]`/`[OK ]`, ปรับค่าเริ่มต้น `to_cmd=False` บน `cmd_model_select` และ `model_status_banner` โดยยังคงให้ CMD แสดงเฉพาะ **ผลเทรนโมเดลทุกขั้นตอน (`train_event`)** และ **สถานะภาพรวมระบบหน้าเว็บ (`system`)** เท่านั้น
+  2. **`staff.py` (v1.2 → v1.3):** อัปเกรด `blocks.queue(...)` ใน `DynamicGradioASGIHost.reload_ui()` เป็น `concurrency_count=12, max_size=64, status_update_rate=0.1` เพื่อความลื่นไหลและการสตรีมสถานะระดับ `< 1` วินาที
+  3. **`Program.py` (v6.1 → v6.2):**
+     - อัปเกรดกล่องดำ `delta-console-box` ครบทั้ง **15 กล่อง** ทุกแท็บ (`vram_status_box`, `vc_output1`, `vc_output4`, `info1`–`info7`, และเปลี่ยน `infoOnnx` จาก `gr.Label` เป็น `gr.Textbox`) พร้อมข้อความสถานะเริ่มต้นและ `interactive=False`
+     - แปลง `vc_single_safe`, `uvr_safe`, `_on_select_model` (6 outputs), `_ckpt_merge_safe`, `_ckpt_modify_safe`, `_ckpt_show_safe`, `_ckpt_extract_safe`, และ `export_onnx` เป็น Instant-Yield Generator รายงานสถานะครบทุกขั้นตอนตั้งแต่ `[STP]` -> `[PRG]` -> `[OK ]`/`[WRN]`/`[ERR]` พร้อมสาเหตุและวิธีแก้ไข
+     - เพิ่ม 1.5s TTL Cache ใน `scan_rvc_assets()`, เพิ่ม `_refresh_choices_with_status()` (9 outputs) โดยคง `change_choices()` (8 outputs), ติด `queue=False` ให้ปุ่มพรีเซ็ต/ดรอปดาวน์/งานพื้นหลังทุกจุด, และเพิ่ม `import time` + `importlib.reload(utils)` อัตโนมัติเพื่อแก้ `NameError: name 'time' is not defined` และรองรับ Live Hot-Reload จากเซิร์ฟเวอร์เดิมได้ทันที
+  4. **ผลทดสอบจริงบน `runtime\python.exe`:** ผ่าน `py_compile` 3/3 ไฟล์, ผ่านการแยก CMD (`WebUI/ModelSelect -> 0 bytes CMD`, `Train -> 42B`, `System -> 60B`), `build_ui()` สำเร็จใน `0.290s` พบครบ 15 กล่องดำ, และเวลาตอบสนองครั้งแรกทุกฟังก์ชัน `< 1.0s` (0.01–653.31 ms สูงสุด `clear_vram` 653.31 ms, ทุก Generator `< 0.05 ms`)
+  5. ซิงก์ `My_Mapping.md` (v1.5), สำรองไฟล์ก่อนแก้ที่ `_snapshots/28-12-2026_07-54/` (SHA-256 ตรงต้นฉบับ 5/5 ไฟล์) และบันทึกประวัติที่ `history/28-12-2026_07-54.น.md`
+- **สถานะระบบ:** 🟢 พร้อมใช้งานเต็มรูปแบบ (0 Static Errors, 0 Core Import Errors, 15/15 กล่องดำ WebUI ทำงานครบ, ทุกปุ่มตอบสนอง `< 1s`, `runtime/` 0 การแก้ไข)
+- **จุดที่ผู้รับช่วงต่อต้องระวัง:**
+  - หากหน้าต่างเซิร์ฟเวอร์เดิม (`staff.py` v1.1/v1.2) ยังเปิดอยู่ แนะนำรีสตาร์ท `Start-The-Program.bat` 1 ครั้งเพื่อให้ได้ `staff.py` v1.3 (`concurrency_count=12, status_update_rate=0.1`) ทำงานเต็มประสิทธิภาพ (ส่วน `Program.py` v6.2 สามารถ Hot-Reload ได้ทันทีโดยไม่ติด `NameError`)
+  - ห้ามแก้ไขไฟล์ใดๆ ใน `runtime/` (`R-AGT-01`)
+- **บันทึกอ้างอิง:** `history/28-12-2026_07-54.น.md`
+
+## สถานะส่งต่องาน — 28-12-2026 เวลา 09:08 น.
+- **งานที่เสร็จในรอบนี้ (เพิ่ม 3 ฟีเจอร์หลัก `Program.py` v6.3 + โมดูลหลังบ้าน):**
+  1. **โอนไฟล์ประกอบ `oto.ini`, `.ds`, และ `.csv` อัตโนมัติระหว่างเรนเดอร์ (`infer/modules/vc/modules.py` v2.3):** ขยาย `export_oto_companions()` (พร้อม alias `export_render_companions`) ให้ตรวจจับและโอนไฟล์สกุล `.ds` และ `.csv` ควบคู่กับ `oto.ini` จากโฟลเดอร์ต้นทางไปยังพื้นที่เป้าหมายแบบ Atomic ทันทีทั้ง Single Render และ 3-Queue Batch Render
+  2. **ส่งออก RVC ONNX แบ่งเป็น 2 รูปแบบ (`infer/modules/onnx/export.py` v2.6 + `Program.py` v6.3):**
+     - **แบบที่ 1:** เรนเดอร์มาใช้ธรรมดา (Standard RVC ONNX)
+     - **แบบที่ 2:** เรนเดอร์ใช้กับ **Variance ของ DiffSinger AI** สร้างไฟล์ `.onnx` + **`<ชื่อนักร้อง>.emb`** (raw little-endian float32 256-dim = 1,024 bytes มาตรฐาน OpenUtau DiffSinger สกัดจาก `emb_g.weight`) + **`dsconfig.yaml`** (เปิดครบทุกฟังก์ชัน Variance: `dur`, `pitch`, `energy`, `breathiness`, `voicing`, `tension`, `use_expr`, `use_note_rest`, `use_continuous_acceleration`, `use_lang_id`, `use_spk_id`) + `<ชื่อนักร้อง>.variance_manifest.json`
+  3. **เพิ่มจุดแปลงไฟล์ Acoustic Model `.ckpt` → `.pth` (`infer/lib/train/process_ckpt.py` v1.7 + `Program.py` v6.3):** เพิ่มในแท็บ CKPT Processing รองรับทั้ง **DiffSinger Acoustic Model `.ckpt`** (ตัด optimizer/scheduler bloat ออก คง `state_dict`/`weight`, `global_step`, `epoch`, `hparams`, `config.yaml`) และ **RVC Generator `.ckpt`** (ตัด `enc_q`, แปลง FP16, คง `config`/`sr`/`f0`/`version`) พร้อมรีเฟรชรายการโมเดลให้อัตโนมัติหลังแปลงเสร็จ
+  4. **ผลทดสอบจริงบน `runtime\python.exe`:** ผ่านครบ 5/5 ชุดทดสอบ (`py_compile` 4/4 ไฟล์, โอน `oto.ini/.ds/.csv`, ONNX 2 โหมด + `.emb` 1,024B + `dsconfig.yaml`, แปลง DiffSinger & RVC `.ckpt -> .pth`, `Program.build_ui()` สำเร็จใน `0.752s` พบครบ **16 กล่องดำ**, เวลาตอบสนองครั้งแรก `0.06–0.09 ms < 1s`, `verify_project_health.py` 0 Error)
+  5. สำรองไฟล์ก่อนแก้ที่ `_snapshots/28-12-2026_09-00/` (SHA-256 MATCH 4/4) ซิงก์ `My_Mapping.md` (v1.6) และบันทึกประวัติที่ `history/28-12-2026_09-00.น.md`
+- **สถานะระบบ:** 🟢 พร้อมใช้งานเต็มรูปแบบ (16/16 กล่องดำ WebUI, 0 Static/Import Errors, `runtime/` 0 การแก้ไข)
+- **บันทึกอ้างอิง:** `history/28-12-2026_09-00.น.md`
+
+## สถานะส่งต่องาน — 28-12-2026 เวลา 11:45 น.
+- **งานที่เสร็จในรอบนี้ (`/check-and-fix-all-bug` ปรับสมดุลระบบ + เพิ่ม OpenRouter AI Bridge):**
+  1. **ตรวจสอบสุขอนามัยโค้ดทั้งโปรเจกต์:** ยืนยัน `0` bare `except:`, `0` `.bat` encoding/CRLF/ASCII errors, `0` duplicate `(1)`/`- Copy` files, `0` การแก้ไขใน `runtime/`, และยืนยัน `google-genai 2.33.0` + `httpx 0.29.0` + `pydantic 2.14.4` + `gradio 3.34.0` ทำงานร่วมกันได้ปกติ
+  2. **`staff.py` (v1.3 → v1.4):**
+     - แก้ `_is_port_free()` ให้ใช้ `SO_EXCLUSIVEADDRUSE` + `bind()` โดยตรง (ตัด `connect_ex` ที่หน่วงบน Windows ออก) ทำให้ตรวจพอร์ตเร็วขึ้นจากระดับวินาทีเหลือ `< 1 ms` และป้องกัน false-free
+     - สงวนพอร์ต `9379` (DDP ของ DiffSinger) ใน `_find_available_port(..., reserved={args.diffsinger_port, 9379})` ป้องกันชนพอร์ต DDP เมื่อ `9378` ไม่ว่าง
+     - เพิ่มฟิลด์ `ai_providers` (`gemini_configured`, `openrouter_configured`) ใน `/api/staff/status` และแสดงบนหน้า `/staff` (พร้อม `html.escape(ui_status)` และป้ายเวอร์ชัน `(v1.4)`)
+  3. **`tools/gemini_live_assistant.py` (v1.0.0 → v1.1.0):** เพิ่ม `OpenRouterStudioHelper` (ใช้ `httpx` ที่มีอยู่แล้ว ไม่เพิ่ม dependency ใหม่, อ่าน `OPENROUTER_API_KEY` จาก env) และ `UnifiedStudioAIHub` สำหรับสลับ/สำรองการทำงานอัตโนมัติระหว่าง **OpenRouter** และ **Gemini**
+  4. สำรองไฟล์ก่อนแก้ที่ `_snapshots/28-12-2026_11-31/` (SHA-256 ตรงต้นฉบับ 4/4 ไฟล์), ซิงก์ `My_Mapping.md` (v1.7) และบันทึกประวัติที่ `history/28-12-2026_11-45.น.md`
+- **สถานะระบบ:** 🟢 พร้อมใช้งานเต็มรูปแบบ (0 Static/Compile Errors, Gemini API พร้อมใช้แล้ว, OpenRouter Bridge พร้อมใช้ทันทีเมื่อตั้งค่า `OPENROUTER_API_KEY`, `runtime/` 0 การแก้ไข)
+- **งานค้างหรือเรื่องที่ต้องตัดสินใจ:**
+  - ตั้งค่า `setx OPENROUTER_API_KEY "<YOUR_KEY>"` (และเลือกตั้ง `OPENROUTER_MODEL` ได้หากไม่ใช้ `openrouter/auto`) แล้วเปิดหน้าต่างใหม่เพื่อเปิดใช้งาน OpenRouter จริง
+  - พิจารณาหมุนเปลี่ยน `GEMINI_API_KEY` ใน Google AI Studio เนื่องจากเคยวางคีย์ลงในแชทก่อนหน้า
+- **จุดที่ผู้รับช่วงต่อต้องระวัง:**
+  - ห้ามแก้ไขไฟล์ใดๆ ใน `runtime/` (`R-AGT-01`)
+  - ไฟล์ `.index` ทุกไฟล์ต้องอยู่ใน `assets/indices/<model_name>.index` เท่านั้น (`AGENTS.md §21`)
+- **บันทึกอ้างอิง:** `history/28-12-2026_11-45.น.md`
+
+## สถานะส่งต่องาน — 28-12-2026 เวลา 14:31 น.
+- **งานที่เสร็จในรอบนี้ (`/check-and-fix-all-bug` จูนระบบทั้งโปรเจกต์ให้เข้าที่เข้าทาง):**
+  1. สแกนโค้ดทั้งระบบครบ `446` ไฟล์ (`199` `.py`, `11` `.bat`, `100` `.json`, `136` อื่นๆ): **0 Static Errors, 0 Warnings, 0 Bare Except, 11/11 `.bat` ผ่านมาตรฐาน ASCII+CRLF+NoBOM**
+  2. ทดสอบ Pre-flight Import ของ `Start-The-Program.bat` บน `runtime\python.exe` ผ่าน 100% (`pkg_resources`, `numpy 1.26.4`, `numba`, `librosa`, `gradio`, `av`, `torch`, `faiss`, `fairseq`)
+  3. **แก้จุดเสี่ยงแทรกซ้อนที่ซ่อนอยู่ครบ 3 จุด:**
+     - **`Start-The-Program.bat` (v3.3), `Install-File.bat` (v2.6), `fix_pip_env.bat` (v1.2), `requirements.txt` (v2.6), `requirements_core.txt`, `requirements-amd.txt`:** ปรับ `httpx<0.28.0` → `httpx<1.0.0` ป้องกัน quick-repair หรือการติดตั้งซ้ำดาวน์เกรด `httpx 0.29.0` จนทำให้ `google-genai 2.33.0` / OpenRouter พัง
+     - **`tools/app.py` (v2.3):** ปรับ `index_root` guard เป็น normalized path prefix (`os.path.normcase(os.path.abspath(...))`) ป้องกันโฟลเดอร์ย่อยใต้ `logs/` หลุดรอดตามมาตรฐาน `AGENTS.md §21`
+     - **`Program.py` (v6.4):** เพิ่ม defensive `None` guard ให้ `job_mgr.list_active_jobs_summary()` ใน `build_ui()` และ `btn_global_refresh` ป้องกัน `AttributeError` กรณี init แบบ partial/standalone
+  4. สำรองไฟล์ก่อนแก้ที่ `_snapshots/28-12-2026_14-28/` (SHA-256 ตรงต้นฉบับ 10/10 ไฟล์), ซิงก์ `My_Mapping.md` (v1.8) และบันทึกประวัติที่ `history/28-12-2026_14-31.น.md`
+- **สถานะระบบ:** 🟢 พร้อมใช้งานเต็มรูปแบบ (0 Static/Compile/Batch/Conflict Errors, Pre-flight Import ผ่าน 100%, `runtime/` 0 การแก้ไข)
+- **บันทึกอ้างอิง:** `history/28-12-2026_14-31.น.md`

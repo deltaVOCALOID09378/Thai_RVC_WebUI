@@ -3,9 +3,9 @@ setlocal EnableExtensions EnableDelayedExpansion
 chcp 65001 >nul
 
 :: ==============================================================================
-:: 1. Date     : 27/12/2569 BE (27 December 2026 CE)
+:: 1. Date     : 28/12/2569 BE (28 December 2026 CE)
 :: 2. File     : update_runtime.bat
-:: 3. Version  : 1.3 (Portable Python, Pip, Runtime Bin & Multi-GPU Manager)
+:: 3. Version  : 1.4 (Portable Python, Pip, Runtime Bin & Multi-GPU Manager)
 :: 4. Credits  : Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
 ::               Original by DELTA SYNTH
 :: 5. Location : update_runtime.bat (Project Root Directory)
@@ -36,13 +36,13 @@ set "PIP_WARN_SCRIPT_LOCATION=0"
 set "PATH=%RUNTIME_BIN%;%ROOT_DIR%;%RUNTIME_DIR%;%RUNTIME_DIR%\Scripts;%PATH%"
 
 >>"%LOG_FILE%" echo ==============================================================================
->>"%LOG_FILE%" echo [START] %date% %time% - Launching update_runtime.bat (v1.3)
+>>"%LOG_FILE%" echo [START] %date% %time% - Launching update_runtime.bat (v1.4)
 
 :MENU
 cls
-title DELTA SYNTH - Portable Runtime Manager (v1.3)
+title DELTA SYNTH - Portable Runtime Manager (v1.4)
 echo ==============================================================================
-echo   DELTA SYNTH - Portable Runtime ^& Multi-Hardware Backend Manager (v1.3)
+echo   DELTA SYNTH - Portable Runtime ^& Multi-Hardware Backend Manager (v1.4)
 echo ==============================================================================
 echo   Target Runtime   : %RUNTIME_DIR%
 echo   Consolidated Bin : %RUNTIME_BIN%

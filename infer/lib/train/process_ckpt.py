@@ -3,17 +3,19 @@
 # File: process_ckpt.py
 # Path: infer\lib\train\process_ckpt.py
 # Description: RVC WebUI Core Module / โมดูลหลัก RVC WebUI
-# Version: 1.6
+# Version: 1.7
 # Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
 # [ Original by "RVC-Project" ]
 # ==============================================================================
-# Date: 27/12/2569 BE (27 December 2026 CE)
+# Date: 28/12/2569 BE (28 December 2026 CE)
 # Changes:
 #   - v1.5: Remove all bare excepts and unused i18n/sys imports, add atomic .pth
 #           saving, fix merge() crash when merging G_*.pth checkpoints (extract()
 #           nested weight dict & missing config), and harden path/f0 normalization.
 #   - v1.6: Add get_weight_path(), Windows PermissionError retry in _atomic_torch_save,
 #           and verify saved .pth exists & is non-empty.
+#   - v1.7: Add convert_acoustic_ckpt_to_pth() supporting DiffSinger Acoustic Model .ckpt
+#           and RVC Generator .ckpt conversion into clean atomic .pth files.
 
 import os
 import tempfile
@@ -320,3 +322,125 @@ def merge(path1, path2, alpha1, sr, f0, info, name, version):
         return "Success."
     except Exception:
         return traceback.format_exc()
+
+
+def convert_acoustic_ckpt_to_pth(
+    ckpt_path: str,
+    save_name: str = "",
+    output_dir: str = "",
+    target_sr: str = "40k",
+    version: str = "v2",
+    if_f0: int = 1,
+    model_info: str = "",
+) -> dict:
+    """
+    แปลงไฟล์ Acoustic Model (.ckpt) (รองรับทั้ง DiffSinger Acoustic PyTorch Lightning .ckpt
+    และ RVC Generator .ckpt) ให้เป็นไฟล์โมเดลสกุล .pth ที่สะอาด พร้อมบันทึกแบบ Atomic
+    """
+    clean_ckpt = _clean_path(ckpt_path)
+    if not clean_ckpt or not os.path.isfile(clean_ckpt):
+        return {"ok": False, "error": f"ไม่พบไฟล์ Acoustic Model (.ckpt): {clean_ckpt}"}
+
+    in_size_mb = os.path.getsize(clean_ckpt) / (1024 * 1024)
+    raw = torch.load(clean_ckpt, map_location="cpu", weights_only=False)
+    if not isinstance(raw, dict):
+        return {"ok": False, "error": "โครงสร้างไฟล์ .ckpt ไม่ใช่ dictionary ของ PyTorch Checkpoint"}
+
+    # ดึง state_dict / weight / model
+    if "state_dict" in raw and isinstance(raw["state_dict"], dict):
+        src_weights = raw["state_dict"]
+    elif "model" in raw and isinstance(raw["model"], dict):
+        src_weights = raw["model"]
+    elif "weight" in raw and isinstance(raw["weight"], dict):
+        src_weights = raw["weight"]
+    else:
+        src_weights = {k: v for k, v in raw.items() if isinstance(v, torch.Tensor)}
+
+    if not src_weights:
+        return {"ok": False, "error": "ไม่พบพารามิเตอร์น้ำหนัก (state_dict / model / weight) ภายในไฟล์ .ckpt"}
+
+    weight_keys = list(src_weights.keys())
+    is_rvc_gen = any(k.startswith("dec.") or k.startswith("enc_p.") or k == "emb_g.weight" for k in weight_keys)
+
+    stem = os.path.splitext(os.path.basename(clean_ckpt))[0]
+    out_name = str(save_name or stem).strip()
+    if not out_name.lower().endswith(".pth"):
+        out_name = f"{out_name}.pth"
+    clean_out_dir = _clean_path(output_dir)
+    target_path = (
+        os.path.join(clean_out_dir, out_name)
+        if clean_out_dir
+        else get_weight_path(out_name)
+    )
+
+    clean_weights = OrderedDict()
+    param_count = 0
+    for k, v in src_weights.items():
+        if not isinstance(v, torch.Tensor):
+            continue
+        if is_rvc_gen and "enc_q" in k:
+            continue
+        tensor_cpu = v.detach().cpu()
+        if is_rvc_gen and tensor_cpu.is_floating_point():
+            tensor_cpu = tensor_cpu.half()
+        clean_weights[k] = tensor_cpu
+        param_count += int(tensor_cpu.numel())
+
+    f0_flag = (
+        1
+        if (if_f0 in (1, True) or str(if_f0).strip().lower() in ("1", "yes", "true", "ใช่"))
+        else 0
+    )
+    sr_norm = str(target_sr or "40k").strip()
+    ver_norm = str(version or "v2").strip()
+
+    if is_rvc_gen:
+        payload = OrderedDict()
+        payload["weight"] = clean_weights
+        payload["config"] = raw.get("config") or _build_default_config(
+            sr_norm if sr_norm in ("32k", "40k", "48k") else "40k", ver_norm
+        )
+        payload["info"] = model_info or f"Converted from RVC CKPT ({os.path.basename(clean_ckpt)})"
+        payload["sr"] = sr_norm
+        payload["f0"] = f0_flag
+        payload["version"] = ver_norm
+        source_type = "rvc_generator_ckpt"
+    else:
+        # DiffSinger Acoustic Model .ckpt (ตัด optimizer/scheduler bloat ออก เหลือเฉพาะน้ำหนักและเมทาดาต้าจำเป็น)
+        sibling_cfg_path = os.path.join(os.path.dirname(os.path.abspath(clean_ckpt)), "config.yaml")
+        sibling_cfg_text = ""
+        if os.path.isfile(sibling_cfg_path):
+            try:
+                with open(sibling_cfg_path, "r", encoding="utf-8", errors="replace") as f:
+                    sibling_cfg_text = f.read()
+            except OSError:
+                sibling_cfg_text = ""
+        payload = OrderedDict()
+        payload["weight"] = clean_weights
+        payload["state_dict"] = clean_weights
+        payload["source_type"] = "diffsinger_acoustic_ckpt"
+        payload["global_step"] = int(raw.get("global_step", 0) or 0)
+        payload["epoch"] = int(raw.get("epoch", 0) or 0)
+        payload["hparams"] = raw.get("hyper_parameters") or raw.get("hparams") or {}
+        if sibling_cfg_text:
+            payload["config_yaml"] = sibling_cfg_text
+        payload["sr"] = sr_norm
+        payload["f0"] = f0_flag
+        payload["version"] = ver_norm
+        payload["info"] = model_info or f"Converted from DiffSinger Acoustic Model ({os.path.basename(clean_ckpt)})"
+        source_type = "diffsinger_acoustic_ckpt"
+
+    _atomic_torch_save(payload, target_path)
+    if not os.path.isfile(target_path) or os.path.getsize(target_path) == 0:
+        return {"ok": False, "error": f"บันทึกไฟล์ .pth ไม่สำเร็จ: {target_path}"}
+
+    out_size_mb = os.path.getsize(target_path) / (1024 * 1024)
+    return {
+        "ok": True,
+        "source_type": source_type,
+        "output_path": os.path.abspath(target_path),
+        "tensor_count": len(clean_weights),
+        "param_count": param_count,
+        "input_size_mb": round(in_size_mb, 2),
+        "output_size_mb": round(out_size_mb, 2),
+    }

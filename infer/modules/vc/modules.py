@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # ==============================================================================
-# 1. Date     : 27/12/2569 BE (27 December 2026 CE)
+# 1. Date     : 28/12/2569 BE (28 December 2026 CE)
 # 2. File     : modules.py
-# 3. Version  : 2.2
+# 3. Version  : 2.3
 # 4. Credits  : Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
 #               Original by RVC-Project & DELTA SYNTH
 # 5. Location : infer\modules\vc\modules.py
@@ -17,6 +17,8 @@
 #    - [v2.2] ติดตาม loaded_sid/loaded_model_mtime พร้อม ensure_model_loaded() สำหรับโหลด/รีโหลด
 #             โมเดลอัตโนมัติ (รองรับคิวเรนเดอร์หลายโมเดลล่วงหน้า) และเพิ่ม export_oto_companions()
 #             ส่งออกไฟล์ oto.ini (และเมทาดาต้า UTAU) ไปยังโฟลเดอร์ปลายทางทันทีระหว่างเรนเดอร์
+#    - [v2.3] ขยาย export_oto_companions() ให้โอนไฟล์สกุล .ds และ .csv (DiffSinger/Dataset)
+#             ควบคู่กับ oto.ini ไปยังโฟลเดอร์ปลายทางทันทีแบบ Atomic พร้อม alias export_render_companions
 # ==============================================================================
 
 import gc
@@ -63,10 +65,11 @@ except ImportError:
 
 VALID_AUDIO_EXTS = {".wav", ".flac", ".mp3", ".m4a", ".ogg", ".aac", ".wma", ".opus"}
 OTO_COMPANION_FILES = {"oto.ini", "character.txt", "character.yaml", "prefix.map", "readme.txt"}
+COMPANION_EXTS = {".ds", ".csv"}
 
 
 def export_oto_companions(source_dir_or_file: str, opt_root: str) -> list:
-    """คัดลอกไฟล์ oto.ini (และไฟล์เมทาดาต้า UTAU/OpenUtau ถ้ามี) จากโฟลเดอร์ต้นทางไปยังโฟลเดอร์ส่งออกทันทีแบบ Atomic"""
+    """โอนไฟล์ oto.ini, .ds, .csv (และไฟล์เมทาดาต้า UTAU/OpenUtau ถ้ามี) จากโฟลเดอร์ต้นทางไปยังปลายทางทันทีแบบ Atomic"""
     if not source_dir_or_file or not opt_root:
         return []
     src_clean = str(source_dir_or_file).strip().strip('"').strip("'")
@@ -79,13 +82,15 @@ def export_oto_companions(source_dir_or_file: str, opt_root: str) -> list:
     os.makedirs(dst_dir, exist_ok=True)
     exported = []
     for entry in sorted(os.listdir(src_dir)):
-        if entry.lower() not in OTO_COMPANION_FILES:
+        lower_name = entry.lower()
+        ext = os.path.splitext(lower_name)[1]
+        if lower_name not in OTO_COMPANION_FILES and ext not in COMPANION_EXTS:
             continue
         src_path = os.path.join(src_dir, entry)
         if not os.path.isfile(src_path):
             continue
         dst_path = os.path.join(dst_dir, entry)
-        fd, tmp_path = tempfile.mkstemp(prefix=".oto_export_", suffix=".tmp", dir=dst_dir)
+        fd, tmp_path = tempfile.mkstemp(prefix=".companion_export_", suffix=".tmp", dir=dst_dir)
         os.close(fd)
         try:
             shutil.copy2(src_path, tmp_path)
@@ -98,6 +103,9 @@ def export_oto_companions(source_dir_or_file: str, opt_root: str) -> list:
                 except OSError:
                     pass
     return exported
+
+
+export_render_companions = export_oto_companions
 
 
 class VC:
