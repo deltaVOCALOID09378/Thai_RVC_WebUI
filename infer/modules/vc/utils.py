@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # ==============================================================================
-# 1. Date     : 27/12/2569 BE (27 December 2026 CE)
+# 1. Date     : 30/12/2569 BE (30 December 2026 CE)
 # 2. File     : utils.py
-# 3. Version  : 2.0
+# 3. Version  : 2.1
 # 4. Credits  : Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
 #               Original by RVC-Project & DELTA SYNTH
 # 5. Location : infer\modules\vc\utils.py
@@ -11,14 +11,13 @@
 #    - [v1.8] ลบบล็อก Header ซ้ำซ้อนชุดบนให้เหลือมาตรฐาน 6 ช่องชุดเดียว, ระงับ logging ของ fairseq
 #             ไม่ให้พ่นออก CMD ระหว่างโหลด HuBERT และคงการโยน Exception ขึ้นกล่องข้อความบนเว็บทั้งหมด
 #    - [v1.9] เพิ่ม Project Root fallback สำหรับ assets/hubert/hubert_base.pt และลบ silent pass ใน add_safe_globals
-#    - [v2.0] บังคับใช้มาตรฐาน AGENTS.md §21: ค้นหาไฟล์ดัชนีเฉพาะใน assets/indices/ และจับคู่ชื่อ
-#             <model_name>.index ตรงตามสเต็มชื่อไฟล์ .pth (รองรับสเต็มหลักและ _e*_s* / _best_studio)
+#    - [v2.1] ปรับ get_index_path_from_model() ให้สแกนเฉพาะ assets/indices/ และบล็อกโฟลเดอร์ logs/
+#             ทุกกรณีตามมาตรฐาน AGENTS.md §21 พร้อมจับคู่ชื่อ <model_name>.index แบบตรงสเต็มก่อนเสมอ
 # ==============================================================================
 
 import logging
 import os
 from pathlib import Path
-import re
 import warnings
 from fairseq import checkpoint_utils
 
@@ -29,17 +28,42 @@ _logger = logging.getLogger(__name__)
 logging.getLogger("fairseq").setLevel(logging.ERROR)
 
 
+def _is_under_logs_dir(candidate_dir: str) -> bool:
+    """
+    ตรวจสอบว่าโฟลเดอร์เป้าหมายอยู่ในพื้นที่ต้องห้าม logs/ หรือไม่ (AGENTS.md §21)
+    Return True if candidate_dir resolves to project logs/ or any subdirectory under it.
+    """
+    try:
+        norm_cand = os.path.normcase(os.path.abspath(candidate_dir))
+    except OSError:
+        return True
+    for base in (Path.cwd(), _PROJECT_ROOT):
+        norm_logs = os.path.normcase(os.path.abspath(str(base / "logs")))
+        if norm_cand == norm_logs or norm_cand.startswith(norm_logs + os.sep):
+            return True
+    return False
+
+
 def get_index_path_from_model(sid: str) -> str:
-    """ดึงที่อยู่ไฟล์ .index เฉพาะใน assets/indices/ ให้ตรงกับสเต็มชื่อไฟล์โมเดล .pth (AGENTS.md §21)"""
+    """
+    ดึงที่อยู่ไฟล์ .index ที่สัมพันธ์กับรหัสผู้พูด (sid) จาก assets/indices/ เท่านั้น (AGENTS.md §21)
+    Resolve the matching FAISS .index path strictly under assets/indices/ (never logs/).
+
+    Args:
+        sid (str): ชื่อไฟล์หรือพาธโมเดล .pth (Model filename or path).
+    Returns:
+        str: พาธไฟล์ .index (forward-slash) หรือสตริงว่างหากไม่พบ (Matched .index path or "").
+    """
     if not sid:
         return ""
+
     default_indices = str(_PROJECT_ROOT / "assets" / "indices")
-    env_root = (os.getenv("index_root") or "").strip()
-    # บังคับใช้ assets/indices/ เสมอ ยกเลิกการสแกนโฟลเดอร์ logs/
-    if env_root and os.path.basename(os.path.normpath(env_root)).lower() != "logs" and os.path.isdir(env_root):
-        index_root = env_root
-    else:
+    raw_root = (os.getenv("index_root") or "").strip()
+    if not raw_root or _is_under_logs_dir(raw_root):
         index_root = default_indices
+    else:
+        index_root = raw_root
+
     if not os.path.isdir(index_root):
         return ""
 
@@ -47,32 +71,25 @@ def get_index_path_from_model(sid: str) -> str:
     if not model_stem:
         return ""
 
-    base_stem = re.sub(r"(_best_studio|_e\d+_s\d+|_e\d+)$", "", model_stem)
-    candidate_stems = [model_stem]
-    if base_stem and base_stem != model_stem:
-        candidate_stems.append(base_stem)
+    # 1. Exact stem match (<model_name>.index, case-sensitive per AGENTS.md §21)
+    exact_path = os.path.join(index_root, f"{model_stem}.index")
+    if os.path.isfile(exact_path):
+        return exact_path.replace("\\", "/")
 
-    # 1. ค้นหาชื่อไฟล์ตรง 100% (case-sensitive ก่อน แล้วค่อย case-insensitive): <model_name>.index
-    for stem in candidate_stems:
-        exact_path = os.path.join(index_root, f"{stem}.index")
-        if os.path.isfile(exact_path):
-            return exact_path.replace("\\", "/")
-
-    all_indexes = []
+    # 2. Fallback scan strictly inside index_root (excluding trained_*.index)
+    lower_stem = model_stem.lower()
+    fallback_hit = ""
     for root, _, files in os.walk(index_root, topdown=False):
         for name in sorted(files):
-            if name.endswith(".index") and not name.startswith("trained_IVF") and "trained" not in name:
-                all_indexes.append(os.path.join(root, name).replace("\\", "/"))
-
-    for stem in candidate_stems:
-        for full_path in all_indexes:
-            if os.path.splitext(os.path.basename(full_path))[0] == stem:
+            if not name.lower().endswith(".index") or "trained" in name.lower():
+                continue
+            stem_i = os.path.splitext(name)[0]
+            full_path = os.path.join(root, name).replace("\\", "/")
+            if stem_i.lower() == lower_stem:
                 return full_path
-    for stem in candidate_stems:
-        for full_path in all_indexes:
-            if stem in os.path.basename(full_path):
-                return full_path
-    return ""
+            if not fallback_hit and lower_stem in stem_i.lower():
+                fallback_hit = full_path
+    return fallback_hit
 
 
 def load_hubert(config):

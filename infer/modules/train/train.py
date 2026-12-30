@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 # ==============================================================================
-# 1. Date     : 27/12/2569 BE (27 December 2026 CE)
+# 1. Date     : 18/12/2569 BE (18 December 2026 CE)
 # 2. File     : train.py
-# 3. Version  : 3.5
-# 4. Credits  : Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
+# 3. Version  : 3.4
+# 4. Credits  : Made And Checked By DELTA SYNTH & Gemini AI
 #               Original by RVC-Project
 # 5. Location : infer\modules\train\train.py
 # 6. Changes  :
@@ -15,10 +15,6 @@
 #    - v3.3: Guard 0-batch DataLoader / bucket filtering, fix stuck FP16 GradScaler on NaN
 #            discriminator loss, auto-fallback to FP32 if an entire epoch skips all batches,
 #            and show concise dataset/batch/step counts on startup and Epoch lines.
-#    - v3.5: Align training dynamics with original RVC (commons.clip_grad_value_, disable
-#            cudnn.benchmark for variable-length batches, safe min_frames bucket boundaries,
-#            FP32 mel L1 loss, TensorBoard scalar logging), add graceful stop-and-save signal
-#            (logs/<exp>/.stop_training), and verify/update usable assets/weights/<name>.pth.
 # ==============================================================================
 
 import ctypes
@@ -242,9 +238,8 @@ def _create_train_loader(hps, rank, n_gpus, log=None):
         )
 
     effective_bs = min(int(hps.train.batch_size), max(1, len(train_dataset) // max(1, n_gpus)))
-    min_frames = max(32, int(hps.train.segment_size) // max(1, int(hps.data.hop_length)))
     bucket_boundaries = [
-        min_frames, 300, 400, 500, 600, 700, 800, 900, 1000, 1600, 2400, 4000
+        16, 32, 64, 100, 150, 200, 300, 400, 500, 600, 700, 800, 900, 1200, 1600, 2400, 4000
     ]
     train_sampler = DistributedBucketSampler(
         train_dataset,
@@ -290,7 +285,7 @@ def main():
 
     if torch.cuda.is_available():
         torch.backends.cudnn.deterministic = False
-        torch.backends.cudnn.benchmark = False
+        torch.backends.cudnn.benchmark = True
 
     n_gpus = len(hps.gpus.split("-"))
     if not torch.cuda.is_available():
@@ -444,18 +439,14 @@ def run(rank, n_gpus, hps, logger: logging.Logger = None):
 
     total_epochs = int(getattr(hps, "total_epoch", getattr(hps.train, "epochs", 200)))
 
-    stop_signal_path = os.path.join(hps.model_dir, ".stop_training")
-    if rank == 0 and os.path.isfile(stop_signal_path):
-        try:
-            os.remove(stop_signal_path)
-        except OSError:
-            pass
-
     if epoch_str > total_epochs:
         if rank == 0:
-            _, saved_path = _export_inference_weight(net_g, hps, hps.name, total_epochs, logger)
+            ckpt = net_g.module.state_dict() if hasattr(net_g, "module") else net_g.state_dict()
+            final_path = process_ckpt.savee(
+                ckpt, hps.sample_rate, hps.if_f0, hps.name, total_epochs, hps.version, hps
+            )
             logger.info(LINE_SEP)
-            logger.info(f"🎉 [COMPLETE] ฝึกสอนครบ {total_epochs} Epochs แล้ว | โมเดล: {saved_path}")
+            logger.info(f"🎉 [COMPLETE] ฝึกสอนครบ {total_epochs} Epochs แล้ว | โมเดล: {final_path}")
             logger.info(LINE_SEP)
         if dist.is_available() and dist.is_initialized():
             dist.destroy_process_group()
@@ -490,7 +481,7 @@ def run(rank, n_gpus, hps, logger: logging.Logger = None):
 
     try:
         for epoch in range(epoch_str, total_epochs + 1):
-            stopped_gracefully = train_and_evaluate(
+            train_and_evaluate(
                 rank,
                 epoch,
                 hps,
@@ -514,7 +505,7 @@ def run(rank, n_gpus, hps, logger: logging.Logger = None):
             scheduler_g.step()
             scheduler_d.step()
 
-            if stopped_gracefully or epoch >= total_epochs:
+            if epoch >= total_epochs:
                 break
     finally:
         cache.clear()
@@ -526,56 +517,6 @@ def run(rank, n_gpus, hps, logger: logging.Logger = None):
             torch.cuda.empty_cache()
         if dist.is_available() and dist.is_initialized():
             dist.destroy_process_group()
-
-
-def _stop_signal_exists(model_dir: str) -> bool:
-    return os.path.isfile(os.path.join(model_dir, ".stop_training"))
-
-
-def _export_inference_weight(net_g, hps, save_name: str, epoch: int, logger) -> tuple:
-    """ส่งออกโมเดล .pth สำหรับนำไปใช้แปลงเสียงทันที พร้อมตรวจสอบไฟล์จริงบนดิสก์"""
-    ckpt = net_g.module.state_dict() if hasattr(net_g, "module") else net_g.state_dict()
-    res = process_ckpt.savee(
-        ckpt, hps.sample_rate, hps.if_f0, save_name, epoch, hps.version, hps
-    )
-    weight_path = os.path.abspath(process_ckpt.get_weight_path(save_name))
-    if res == "Success." and os.path.isfile(weight_path) and os.path.getsize(weight_path) > 0:
-        size_mb = os.path.getsize(weight_path) / (1024 * 1024)
-        if logger is not None:
-            logger.info(
-                f"📦 [WEIGHT] บันทึกโมเดลพร้อมใช้งาน: {weight_path} ({size_mb:.2f} MB)"
-            )
-            _flush_logger(logger)
-        return True, weight_path
-    if logger is not None:
-        logger.error(f"❌ [ERR] บันทึกโมเดล {save_name}.pth ไม่สำเร็จ: {res}")
-        _flush_logger(logger)
-    return False, str(res)
-
-
-def _save_checkpoints_and_weight(
-    net_g, net_d, optim_g, optim_d, hps, epoch: int, step: int, logger, reason: str = "CHECKPOINT"
-) -> None:
-    """บันทึก Checkpoint (G/D) และส่งออกไฟล์ .pth ที่พร้อมนำไปใช้เรนเดอร์ทันที"""
-    current_lr = float(optim_g.param_groups[0]["lr"])
-    if hps.if_latest == 0:
-        g_path = os.path.join(hps.model_dir, f"G_{step}.pth")
-        d_path = os.path.join(hps.model_dir, f"D_{step}.pth")
-    else:
-        g_path = os.path.join(hps.model_dir, "G_2333333.pth")
-        d_path = os.path.join(hps.model_dir, "D_2333333.pth")
-
-    CheckpointHelper.save_checkpoint(net_g, optim_g, current_lr, epoch, g_path)
-    CheckpointHelper.save_checkpoint(net_d, optim_d, current_lr, epoch, d_path)
-    if logger is not None:
-        logger.info(f"💾 [{reason}] บันทึกจุดพักการฝึกสอน Epoch {epoch} (step={step}) เรียบร้อยค่ะ")
-        _flush_logger(logger)
-
-    if reason == "STOP-SAVE":
-        _export_inference_weight(net_g, hps, hps.name, epoch, logger)
-    elif hps.save_every_weights == "1":
-        _export_inference_weight(net_g, hps, f"{hps.name}_e{epoch}_s{step}", epoch, logger)
-        _export_inference_weight(net_g, hps, hps.name, epoch, logger)
 
 
 def train_and_evaluate(
@@ -738,13 +679,13 @@ def train_and_evaluate(
         optim_d.zero_grad(set_to_none=True)
         scaler.scale(loss_disc).backward()
         scaler.unscale_(optim_d)
-        grad_norm_d = commons.clip_grad_value_(net_d.parameters(), None)
+        torch.nn.utils.clip_grad_norm_(net_d.parameters(), max_norm=10.0)
         scaler.step(optim_d)
 
         with autocast(enabled=hps.train.fp16_run):
             y_d_hat_r, y_d_hat_g, fmap_r, fmap_g = net_d(wave, y_hat)
             with autocast(enabled=False):
-                loss_mel = F.l1_loss(y_mel.float(), y_hat_mel.float()) * hps.train.c_mel
+                loss_mel = F.l1_loss(y_mel, y_hat_mel) * hps.train.c_mel
                 loss_kl = losses.kl_loss(z_p, logs_q, m_p, logs_p, z_mask) * hps.train.c_kl
                 loss_fm = losses.feature_loss(fmap_r, fmap_g)
                 loss_gen, losses_gen = losses.generator_loss(y_d_hat_g)
@@ -760,31 +701,13 @@ def train_and_evaluate(
         optim_g.zero_grad(set_to_none=True)
         scaler.scale(loss_gen_all).backward()
         scaler.unscale_(optim_g)
-        grad_norm_g = commons.clip_grad_value_(net_g.parameters(), None)
+        torch.nn.utils.clip_grad_norm_(net_g.parameters(), max_norm=10.0)
         scaler.step(optim_g)
         scaler.update()
 
         mel_val = float(loss_mel.item())
         epoch_mel_sum += mel_val
         epoch_valid_steps += 1
-
-        if rank == 0 and writer is not None and (global_step % max(1, int(hps.train.log_interval)) == 0):
-            lr_now = float(optim_g.param_groups[0]["lr"])
-            utils.summarize(
-                writer=writer,
-                global_step=global_step,
-                scalars={
-                    "loss/g/total": float(loss_gen_all.item()),
-                    "loss/d/total": float(loss_disc.item()),
-                    "loss/g/fm": float(loss_fm.item()),
-                    "loss/g/mel": min(75.0, mel_val),
-                    "loss/g/kl": min(9.0, float(loss_kl.item())),
-                    "learning_rate": lr_now,
-                    "grad_norm_d": float(grad_norm_d),
-                    "grad_norm_g": float(grad_norm_g),
-                },
-            )
-
         global_step += 1
 
         if rank == 0:
@@ -803,24 +726,6 @@ def train_and_evaluate(
                 )
                 _flush_logger(logger)
 
-        if _stop_signal_exists(hps.model_dir):
-            if rank == 0:
-                logger.info(
-                    f"🛑 [STOP-SIGNAL] ได้รับคำสั่งหยุดแบบบันทึกโมเดลที่ Epoch {epoch}/{target_epochs} Step {_batch_idx + 1}/{total_batches}..."
-                )
-                _save_checkpoints_and_weight(
-                    net_g, net_d, optim_g, optim_d, hps, epoch, global_step, logger, reason="STOP-SAVE"
-                )
-                try:
-                    os.remove(os.path.join(hps.model_dir, ".stop_training"))
-                except OSError:
-                    pass
-                logger.info(
-                    f"✅ [STOP-DONE] บันทึกโมเดล '{hps.name}.pth' พร้อมใช้งานและหยุดการฝึกสอนอย่างปลอดภัยแล้ว!"
-                )
-                _flush_logger(logger)
-            return True
-
     # --- Auto Best-Studio Model Tracking ---
     avg_epoch_mel = epoch_mel_sum / max(1, epoch_valid_steps)
     if rank == 0 and quality_tracker is not None and epoch_valid_steps > 0:
@@ -834,13 +739,42 @@ def train_and_evaluate(
         ):
             quality_tracker["best_mel_ema"] = mel_ema
             quality_tracker["best_epoch"] = epoch
-            _export_inference_weight(net_g, hps, f"{hps.name}_best_studio", epoch, logger)
+            ckpt = net_g.module.state_dict() if hasattr(net_g, "module") else net_g.state_dict()
+            process_ckpt.savee(
+                ckpt,
+                hps.sample_rate,
+                hps.if_f0,
+                f"{hps.name}_best_studio",
+                epoch,
+                hps.version,
+                hps,
+            )
 
     # --- Save checkpoint ตามรอบที่กำหนด ---
     if epoch % hps.save_every_epoch == 0 and rank == 0:
-        _save_checkpoints_and_weight(
-            net_g, net_d, optim_g, optim_d, hps, epoch, global_step, logger, reason="CHECKPOINT"
-        )
+        current_lr = float(optim_g.param_groups[0]["lr"])
+        if hps.if_latest == 0:
+            g_path = os.path.join(hps.model_dir, f"G_{global_step}.pth")
+            d_path = os.path.join(hps.model_dir, f"D_{global_step}.pth")
+        else:
+            g_path = os.path.join(hps.model_dir, "G_2333333.pth")
+            d_path = os.path.join(hps.model_dir, "D_2333333.pth")
+
+        CheckpointHelper.save_checkpoint(net_g, optim_g, current_lr, epoch, g_path)
+        CheckpointHelper.save_checkpoint(net_d, optim_d, current_lr, epoch, d_path)
+        logger.info(f"💾 [CHECKPOINT] บันทึกจุดพักการฝึกสอน Epoch {epoch}/{target_epochs} เรียบร้อยค่ะ")
+
+        if hps.save_every_weights == "1":
+            ckpt = net_g.module.state_dict() if hasattr(net_g, "module") else net_g.state_dict()
+            process_ckpt.savee(
+                ckpt,
+                hps.sample_rate,
+                hps.if_f0,
+                f"{hps.name}_e{epoch}_s{global_step}",
+                epoch,
+                hps.version,
+                hps,
+            )
 
     if epoch_valid_steps == 0 and epoch_skipped_steps > 0 and hps.train.fp16_run:
         hps.train.fp16_run = False
@@ -860,16 +794,16 @@ def train_and_evaluate(
 
     # --- Training done ---
     if epoch >= target_epochs and rank == 0:
-        _, saved_path = _export_inference_weight(net_g, hps, hps.name, epoch, logger)
+        ckpt = net_g.module.state_dict() if hasattr(net_g, "module") else net_g.state_dict()
+        final_path = process_ckpt.savee(
+            ckpt, hps.sample_rate, hps.if_f0, hps.name, epoch, hps.version, hps
+        )
         logger.info(LINE_SEP)
         logger.info(f"🎉 [COMPLETE] ฝึกสอนโมเดล '{hps.name}' ครบ {target_epochs} Epochs เรียบร้อยแล้วค่ะ!")
-        logger.info(f"📦 [MODEL] บันทึกโมเดลเสร็จสมบูรณ์: {saved_path}")
+        logger.info(f"📦 [MODEL] บันทึกโมเดลเสร็จสมบูรณ์: {final_path}")
         logger.info(LINE_SEP)
-        _flush_logger(logger)
         sleep(1)
-        return False
-
-    return False
+        return
 
 
 if __name__ == "__main__":

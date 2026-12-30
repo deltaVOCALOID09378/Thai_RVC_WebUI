@@ -3,15 +3,19 @@
 # File: openutau_vb_maker.py
 # Path: infer\modules\openutau_vb_maker.py
 # Description: OpenUtau Voicebank Preparation & Separated Render/VB Packager
-# Version: 1.0
+# Version: 1.2
 # Made And Checked By DELTA SYNTH & Gemini AI
 # Original by Patiphat Wongyai (Delta) & RVC Project
 # ==============================================================================
-# Date: 03/12/2569 BE (03 December 2026 CE)
+# Date: 29/12/2569 BE (29 December 2026 CE)
 # Changes:
 #   - v1.0: Initial release supporting \For OpenUtau VB Making\A Voicebank File,
 #           strict separation of Rendered Audio vs Voicebank Package, and
 #           mandatory oto.ini carry-over on job start.
+#   - v1.1: Resolve stale relocated project-root source paths in resolve_vb_source_dir()
+#           via utils.resolve_relocated_path() when custom_path no longer exists on disk.
+#   - v1.2: Properly handle Windows drive-relative paths (\For OpenUtau VB Making\...)
+#           and preserve UNC network share paths without blocking or local hijacking.
 
 from __future__ import annotations
 
@@ -30,7 +34,20 @@ def resolve_vb_source_dir(project_root: str, custom_path: str = "") -> str:
     """คืนค่าพาธโฟลเดอร์ต้นทางของ OpenUtau VB (ค่าเริ่มต้น: <root>\\For OpenUtau VB Making\\A Voicebank File)"""
     cleaned = (custom_path or "").strip().strip('"').strip("'")
     if cleaned:
-        if os.path.isabs(cleaned):
+        if cleaned.startswith(("\\\\", "//")):
+            return cleaned.rstrip("\\/") if len(cleaned) > 2 else cleaned
+        drive, _ = os.path.splitdrive(cleaned)
+        is_true_abs = (bool(drive) and os.path.isabs(cleaned)) if os.name == "nt" else os.path.isabs(cleaned)
+        if is_true_abs:
+            if not os.path.exists(cleaned):
+                try:
+                    from utils import resolve_relocated_path
+
+                    healed = resolve_relocated_path(cleaned, project_root)
+                    if healed:
+                        return healed
+                except Exception:
+                    pass
             return cleaned
         return os.path.abspath(os.path.join(project_root, cleaned.lstrip("\\/")))
     return os.path.abspath(os.path.join(project_root, DEFAULT_VB_SOURCE_REL))

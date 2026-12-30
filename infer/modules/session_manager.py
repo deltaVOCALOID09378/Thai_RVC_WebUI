@@ -3,16 +3,20 @@
 # File: session_manager.py
 # Path: infer\modules\session_manager.py
 # Description: Persistent Session Auto-Save/Restore & Background Job Manager
-# Version: 1.1
+# Version: 1.3
 # Made And Checked By DELTA SYNTH & Gemini AI
 # Original by Patiphat Wongyai (Delta) & RVC Project
 # ==============================================================================
-# Date: 16/12/2569 BE (16 December 2026 CE)
+# Date: 29/12/2569 BE (29 December 2026 CE)
 # Changes:
 #   - v1.0: Initial release with atomic JSON session backup in logs/session_backups,
 #           instant previous-session restore, and browser-disconnect resilient job runner.
 #   - v1.1: Added live_output snapshot support, get_job(), and cancel_all() so all
 #           long-running WebUI tasks survive browser disconnect and restore cleanly.
+#   - v1.2: Added elapsed duration tracking, distinct status icons (running/completed/
+#           cancelled/failed), log_file path in get_status_text(), and clear_finished_jobs().
+#   - v1.3: Auto-heal stale relocated/duplicated project-root input paths on load_latest()
+#           via utils.resolve_relocated_path() and atomic JSON persistence.
 
 from __future__ import annotations
 
@@ -28,6 +32,18 @@ from typing import Any, Callable, Dict, List, Optional
 
 class SessionBackupManager:
     """บันทึกข้อมูลทุกค่าที่กรอกบนหน้าเว็บลง logs/session_backups อัตโนมัติ และกู้คืนได้ทันที"""
+
+    _HEALABLE_INPUT_PATH_KEYS = (
+        "input_audio0",
+        "dir_input",
+        "q2_dir_input",
+        "q3_dir_input",
+        "ou_source_dir",
+        "dir_wav_input",
+        "trainset_dir4",
+        "file_index1",
+        "file_index3",
+    )
 
     def __init__(self, project_root: str) -> None:
         self.project_root = os.path.abspath(project_root)
@@ -55,14 +71,38 @@ class SessionBackupManager:
                     pass
             raise
 
+    def _heal_stale_paths(self, data: Dict[str, Any]) -> bool:
+        """ซ่อมพาธอินพุตเก่าที่ย้ายโฟลเดอร์โปรเจกต์หรือซ้ำชื่อโฟลเดอร์หลักเมื่อไฟล์จริงอยู่ใน project_root"""
+        try:
+            from utils import resolve_relocated_path
+        except Exception:
+            return False
+        changed = False
+        for key in self._HEALABLE_INPUT_PATH_KEYS:
+            raw_val = data.get(key)
+            if not isinstance(raw_val, str) or not raw_val.strip():
+                continue
+            healed = resolve_relocated_path(raw_val, self.project_root)
+            if healed and healed != raw_val:
+                data[key] = healed
+                changed = True
+        return changed
+
     def load_latest(self) -> Dict[str, Any]:
-        """โหลดข้อมูลที่กรอกชุดล่าสุดจาก logs/session_backups/latest_session.json"""
+        """โหลดข้อมูลที่กรอกชุดล่าสุดจาก logs/session_backups/latest_session.json พร้อมซ่อมพาธเก่าอัตโนมัติ"""
         if not os.path.isfile(self.latest_path):
             return {}
         try:
             with open(self.latest_path, "r", encoding="utf-8") as f:
                 data = json.load(f)
-            return data if isinstance(data, dict) else {}
+            if not isinstance(data, dict):
+                return {}
+            if self._heal_stale_paths(data):
+                try:
+                    self._atomic_write_json(self.latest_path, data)
+                except OSError:
+                    pass
+            return data
         except Exception:
             return {}
 
@@ -188,18 +228,61 @@ class BackgroundJobManager:
                 ev.set()
             return keys
 
+    @staticmethod
+    def _format_elapsed(started_at: str, finished_at: str = "") -> str:
+        try:
+            fmt = "%Y-%m-%d %H:%M:%S"
+            t_start = datetime.datetime.strptime(started_at, fmt)
+            t_end = datetime.datetime.strptime(finished_at, fmt) if finished_at else datetime.datetime.now()
+            secs = max(0, int((t_end - t_start).total_seconds()))
+            h, rem = divmod(secs, 3600)
+            m, s = divmod(rem, 60)
+            if h:
+                return f"{h}h {m:02d}m {s:02d}s"
+            if m:
+                return f"{m}m {s:02d}s"
+            return f"{s}s"
+        except (ValueError, TypeError):
+            return "-"
+
+    @staticmethod
+    def _status_icon(status: str) -> str:
+        st = (status or "").lower()
+        if st == "running":
+            return "🔄"
+        if st == "completed":
+            return "✅"
+        if st == "cancelled":
+            return "🛑"
+        if st == "failed":
+            return "❌"
+        return "⚠️"
+
+    def clear_finished_jobs(self) -> int:
+        """ล้างรายการงานที่จบแล้ว (completed/cancelled/failed) โดยไม่แตะงานที่กำลัง running"""
+        with self._lock:
+            done_keys = [k for k, j in self._jobs.items() if j.get("status") != "running"]
+            for k in done_keys:
+                self._jobs.pop(k, None)
+                self._cancel_flags.pop(k, None)
+            return len(done_keys)
+
     def get_status_text(self, job_key: str) -> str:
-        """ดึงสถานะและ Log ล่าสุดของงาน (ใช้ได้ทั้งตอนเปิดค้างไว้และตอนเปิดเว็บกลับมาใหม่)"""
+        """ดึงสถานะ ระยะเวลา และ Log ล่าสุดของงาน (ใช้ได้ทั้งตอนเปิดค้างไว้และตอนเปิดเว็บกลับมาใหม่)"""
         with self._lock:
             job = self._jobs.get(job_key)
             if not job:
                 return "ℹ️ ยังไม่มีงานพื้นหลังที่กำลังทำงานในหมวดนี้"
+            icon = self._status_icon(job["status"])
+            elapsed = self._format_elapsed(job["started_at"], job.get("finished_at", ""))
             header = (
-                f"📌 งาน: {job['title']} | สถานะ: {job['status'].upper()} | "
-                f"เริ่มเมื่อ: {job['started_at']}"
+                f"{icon} งาน: {job['title']} | สถานะ: {job['status'].upper()} | "
+                f"ใช้เวลา: {elapsed} | เริ่ม: {job['started_at']}"
             )
             if job["finished_at"]:
-                header += f" | เสร็จเมื่อ: {job['finished_at']}"
+                header += f" | เสร็จ: {job['finished_at']}"
+            if job.get("log_file"):
+                header += f"\n📄 ไฟล์ Log: {job['log_file']}"
             body = job["live_output"] if job.get("live_output") else "\n".join(job["logs"][-40:])
             return header + "\n" + "-" * 60 + "\n" + body
 
@@ -208,7 +291,16 @@ class BackgroundJobManager:
             if not self._jobs:
                 return "🟢 ระบบพร้อมทำงาน (ไม่มีงานค้างในพื้นหลัง)"
             lines: List[str] = []
+            running_cnt = 0
             for key, job in self._jobs.items():
-                icon = "🔄" if job["status"] == "running" else ("✅" if job["status"] == "completed" else "⚠️")
-                lines.append(f"{icon} [{key}] {job['title']} — {job['status'].upper()} (เริ่ม {job['started_at']})")
+                st = job["status"]
+                if st == "running":
+                    running_cnt += 1
+                icon = self._status_icon(st)
+                elapsed = self._format_elapsed(job["started_at"], job.get("finished_at", ""))
+                lines.append(f"{icon} [{key}] {job['title']} — {st.upper()} ({elapsed} | เริ่ม {job['started_at']})")
+            if running_cnt:
+                lines.insert(0, f"⏳ กำลังทำงานอยู่ {running_cnt}/{len(self._jobs)} งาน:")
+            else:
+                lines.insert(0, f"🟢 ไม่มีงานค้าง (ประวัติงานที่จบแล้ว {len(self._jobs)} รายการ)")
             return "\n".join(lines)

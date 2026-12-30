@@ -1,22 +1,24 @@
 # -*- coding: utf-8 -*-
 # ==============================================================================
-# 1. Date     : 06/12/2569 BE (06 December 2026 CE)
+# 1. Date     : 30/12/2569 BE (30 December 2026 CE)
 # 2. File     : Prepare_Pretrained_Models.py
-# 3. Version  : 1.0
-# 4. Credits  : Made And Checked By DELTA SYNTH & Gemini AI
-# 5. Location : E:\Thai_RVC_WebUI_v.1.1\Prepare_Pretrained_Models.py
-# 6. Changes  :
-#    - v1.0: จัดเตรียม ตรวจสอบ ดาวน์โหลด และแพ็กไฟล์โมเดลกลุ่ม Pretrain ครบทุกจุด
-#            ทั้ง RVC (v1/v2, HuBERT, RMVPE, UVR5) และ DiffSinger AI
-#            (NSF-HiFiGAN Vocoder, RMVPE, SOME, Acoustic/Variance Pretrained)
+# 3. Version  : 1.2 (Standalone Pretrained Model Manager — RVC + DiffSinger)
+# 4. Credits  : Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
+#               Original by DELTA SYNTH
+# 5. Location : Prepare_Pretrained_Models.py (Project Root Directory)
+# 6. Purpose  : จัดเตรียม ตรวจสอบ ดาวน์โหลด และแพ็กไฟล์โมเดลกลุ่ม Pretrain ครบทุกจุด
+#               ทั้ง RVC (v1/v2, HuBERT, RMVPE, UVR5) และ DiffSinger AI แบบ Standalone
+#               100% (ไม่ import Program.py เพื่อป้องกันการเปิด WebUI ซ้อน)
 # ==============================================================================
 
-import os
-import shutil
+from __future__ import annotations
+
+import io
 import sys
 import urllib.error
 import urllib.request
 import zipfile
+from contextlib import redirect_stdout
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -98,12 +100,14 @@ PRETRAIN_DIRS = [
 
 
 def ensure_directories() -> None:
+    """สร้างโฟลเดอร์ปลายทางสำหรับโมเดล Pretrain ทั้งหมด (Create required pretrained folders)."""
     for rel in PRETRAIN_DIRS:
         (ROOT / rel).mkdir(parents=True, exist_ok=True)
     (ROOT / "assets/uvr5_weights/onnx_dereverb_By_FoxJoy").mkdir(parents=True, exist_ok=True)
 
 
 def download_file(url: str, dest: Path) -> bool:
+    """ดาวน์โหลดไฟล์แบบ Atomic Write (.tmp -> replace) พร้อมรายงานความคืบหน้า."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = dest.with_suffix(dest.suffix + ".tmp")
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (DELTA-SYNTH-Pretrain-Setup)"})
@@ -145,6 +149,7 @@ def download_file(url: str, dest: Path) -> bool:
 
 
 def download_and_extract_zip(url: str, extract_root: Path, label: str) -> bool:
+    """ดาวน์โหลดและแตกไฟล์ .zip ลงโฟลเดอร์ปลายทางอย่างปลอดภัย."""
     extract_root.mkdir(parents=True, exist_ok=True)
     tmp_zip = extract_root / f"_{label}.zip.tmp"
     if not download_file(url, tmp_zip):
@@ -174,6 +179,7 @@ def sync_diffsinger_rmvpe() -> None:
 
 
 def run_check() -> int:
+    """ตรวจสอบสถานะไฟล์โมเดล Pretrain ทั้งหมด (RVC + DiffSinger)."""
     ensure_directories()
     print(LINE_SEP)
     print("🔍 ตรวจสอบความพร้อมไฟล์โมเดลกลุ่ม Pretrain ทุกจุด")
@@ -215,7 +221,22 @@ def run_check() -> int:
     return 0
 
 
+def check_pretrained_models_report() -> str:
+    """
+    ตรวจสอบความพร้อมของไฟล์ Pretrain ทั้งหมดและคืนผลลัพธ์เป็นข้อความ
+    Check pretrained model availability and return the formatted report string.
+
+    Returns:
+        str: รายงานสรุปไฟล์ Pretrain (Formatted check report).
+    """
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        run_check()
+    return buf.getvalue()
+
+
 def run_download() -> int:
+    """ดาวน์โหลดและจัดเตรียมไฟล์ Pretrain ที่ขาดทั้งหมด."""
     ensure_directories()
     print(LINE_SEP)
     print("🚀 เริ่มจัดเตรียมและดาวน์โหลดไฟล์โมเดลกลุ่ม Pretrain ครบทุกจุด")
@@ -236,10 +257,8 @@ def run_download() -> int:
         else:
             failed += 1
 
-    # ซิงก์ RMVPE ให้ DiffSinger ใช้งานร่วมกันทันที
     sync_diffsinger_rmvpe()
 
-    # ตรวจสอบและดาวน์โหลด DiffSinger NSF-HiFiGAN Vocoder (44.1kHz)
     vocoder_dir = ROOT / "DiffSinger/checkpoints/pc_nsf_hifigan_44.1k_hop512_128bin_2025.02"
     if not any(f.is_file() and f.suffix.lower() in {".ckpt", ".pt", ".pth"} for f in vocoder_dir.rglob("*")):
         print("📦 กำลังดาวน์โหลด DiffSinger Vocoder (pc_nsf_hifigan_44.1k_hop512_128bin_2025.02)...")
@@ -248,7 +267,6 @@ def run_download() -> int:
         else:
             failed += 1
 
-    # ตรวจสอบและดาวน์โหลด SOME สำหรับ DiffSinger
     some_dir = ROOT / "DiffSinger/checkpoints/SOME"
     if not any(f.is_file() and f.suffix.lower() in {".ckpt", ".pt", ".pth"} for f in some_dir.rglob("*")):
         print("📦 กำลังดาวน์โหลด DiffSinger SOME Extractor...")
@@ -265,6 +283,7 @@ def run_download() -> int:
 
 
 def run_pack() -> int:
+    """แพ็กไฟล์โมเดลกลุ่ม Pretrain เป็น .zip พร้อมวางแทนที่."""
     ensure_directories()
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     print(LINE_SEP)
@@ -307,11 +326,17 @@ def run_pack() -> int:
     return 0
 
 
+def pack_pretrained_models_zip() -> int:
+    """Alias สำหรับ run_pack() เพื่อความเข้ากันได้กับโค้ดภายนอก."""
+    return run_pack()
+
+
 def main() -> int:
+    """จุดเริ่มต้นหลักแบบ CLI สำหรับ Prepare_Pretrained_Models.py."""
     if hasattr(sys.stdout, "reconfigure"):
         try:
-            sys.stdout.reconfigure(encoding="utf-8")
-        except Exception:
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        except (OSError, ValueError):
             pass
 
     args = set(sys.argv[1:])
@@ -340,6 +365,24 @@ def main() -> int:
         return run_check()
     return run_download()
 
+
+__all__ = [
+    "GH_OPENVPI_SOME",
+    "GH_OPENVPI_VOCODERS",
+    "HF_RVC_BASE",
+    "PRETRAIN_DIRS",
+    "RVC_PRETRAIN_FILES",
+    "check_pretrained_models_report",
+    "download_and_extract_zip",
+    "download_file",
+    "ensure_directories",
+    "main",
+    "pack_pretrained_models_zip",
+    "run_check",
+    "run_download",
+    "run_pack",
+    "sync_diffsinger_rmvpe",
+]
 
 if __name__ == "__main__":
     code = main()

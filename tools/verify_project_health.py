@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # ==============================================================================
-# 1. Date        : 27/12/2569 BE (27 December 2026 CE)
+# 1. Date        : 29/12/2569 BE (29 December 2026 CE)
 # 2. File Name   : verify_project_health.py
-# 3. Version     : v1.1
+# 3. Version     : v1.3
 # 4. Target Path : tools/verify_project_health.py
 # 5. Credit      : Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
 #                  Original by DELTA SYNTH
@@ -36,6 +36,10 @@ SKIP_DIRS = {
     "__pycache__",
     "_snapshots",
     "runtime",
+    "miniconda",
+    "node_modules",
+    ".tmp.drivedownload",
+    ".tmp.driveupload",
     "assets",
     "logs",
     "Logs",
@@ -141,6 +145,10 @@ def scan_workspace(root: pathlib.Path) -> Tuple[int, List[str]]:
                     errors.append(f"[BAT-BOM] {rel}")
                 if any(b > 127 for b in raw):
                     errors.append(f"[BAT-NON-ASCII] {rel}")
+                for idx_b, b_val in enumerate(raw):
+                    if b_val == 10 and (idx_b == 0 or raw[idx_b - 1] != 13):
+                        errors.append(f"[BAT-LF-ONLY] {rel}: must use Windows CRLF line endings")
+                        break
 
             elif ext in {".yaml", ".yml"}:
                 try:

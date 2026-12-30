@@ -1,7 +1,7 @@
 # ==============================================================================
-# 1. Date     : 28/12/2569 BE (28 December 2026 CE)
+# 1. Date     : 20/12/2569 BE (20 December 2026 CE)
 # 2. File     : requirements.txt
-# 3. Version  : 2.6 (Python 3.10/3.12 Zero-Conflict Master Dependency Manifest)
+# 3. Version  : 2.5 (Python 3.10/3.12 Zero-Conflict Master Dependency Manifest)
 # 4. Credits  : Made And Checked By DELTA SYNTH [ Patiphat Wongyai ] & All Code Agentic AI Engine
 #               [ Original by "RVC-Project" ]
 # 5. Location : requirements.txt (Project Root Directory)
@@ -15,7 +15,6 @@
 #               (onnxsim/onnxslim binary wheel is managed by Install-File.bat).
 #             * Relaxed httpx to >=0.24.1,<0.28.0 and dropped h11<0.15 / httpcore<0.18 caps
 #               (resolves httpcore2 h11>=0.16 conflict).
-#    - [v2.6] Relaxed httpx to >=0.24.1,<1.0.0 for google-genai>=2.33.0 & OpenRouter.
 # ==============================================================================
 
 # --- 1. Core Packaging & Runtime Compatibility ---
@@ -58,7 +57,7 @@ sounddevice>=0.4.6
 # --- 4. WebUI, HTTP & API Layer ---
 gradio==3.34.0
 gradio-client==0.2.7
-httpx>=0.24.1,<1.0.0
+httpx>=0.24.1,<0.28.0
 pydantic>=1.10.17,<2.0.0
 fastapi>=0.95.0,<0.112.0
 uvicorn>=0.21.1

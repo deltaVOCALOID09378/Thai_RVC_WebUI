@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # ==============================================================================
-# 1. Date     : 28/12/2569 BE (28 December 2026 CE)
+# 1. Date     : 20/12/2569 BE (20 December 2026 CE)
 # 2. File     : modules.py
-# 3. Version  : 2.3
+# 3. Version  : 2.1
 # 4. Credits  : Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
 #               Original by RVC-Project & DELTA SYNTH
 # 5. Location : infer\modules\vc\modules.py
@@ -14,17 +14,10 @@
 #             และเปลี่ยน Gradio update dict เป็น gr.update() รองรับ Gradio 4/5 สมบูรณ์
 #    - [v2.1] ตรวจโครงสร้างไฟล์โมเดล (.pth) ป้องกันการโหลดไฟล์เทรนดิบ G_*.pth, กำหนด self.n_spk ให้ครบ,
 #             แปลงค่าพารามิเตอร์ตัวเลขแบบกัน None, ป้องกันการแทนที่ trained->added ทับพาธที่มีอยู่จริง และปรับ format1
-#    - [v2.2] ติดตาม loaded_sid/loaded_model_mtime พร้อม ensure_model_loaded() สำหรับโหลด/รีโหลด
-#             โมเดลอัตโนมัติ (รองรับคิวเรนเดอร์หลายโมเดลล่วงหน้า) และเพิ่ม export_oto_companions()
-#             ส่งออกไฟล์ oto.ini (และเมทาดาต้า UTAU) ไปยังโฟลเดอร์ปลายทางทันทีระหว่างเรนเดอร์
-#    - [v2.3] ขยาย export_oto_companions() ให้โอนไฟล์สกุล .ds และ .csv (DiffSinger/Dataset)
-#             ควบคู่กับ oto.ini ไปยังโฟลเดอร์ปลายทางทันทีแบบ Atomic พร้อม alias export_render_companions
 # ==============================================================================
 
 import gc
 import os
-import shutil
-import tempfile
 import threading
 import traceback
 from io import BytesIO
@@ -64,48 +57,6 @@ except ImportError:
             return txt
 
 VALID_AUDIO_EXTS = {".wav", ".flac", ".mp3", ".m4a", ".ogg", ".aac", ".wma", ".opus"}
-OTO_COMPANION_FILES = {"oto.ini", "character.txt", "character.yaml", "prefix.map", "readme.txt"}
-COMPANION_EXTS = {".ds", ".csv"}
-
-
-def export_oto_companions(source_dir_or_file: str, opt_root: str) -> list:
-    """โอนไฟล์ oto.ini, .ds, .csv (และไฟล์เมทาดาต้า UTAU/OpenUtau ถ้ามี) จากโฟลเดอร์ต้นทางไปยังปลายทางทันทีแบบ Atomic"""
-    if not source_dir_or_file or not opt_root:
-        return []
-    src_clean = str(source_dir_or_file).strip().strip('"').strip("'")
-    src_dir = src_clean if os.path.isdir(src_clean) else os.path.dirname(os.path.abspath(src_clean))
-    if not src_dir or not os.path.isdir(src_dir):
-        return []
-    dst_dir = os.path.abspath(str(opt_root).strip().strip('"').strip("'"))
-    if os.path.normcase(os.path.abspath(src_dir)) == os.path.normcase(dst_dir):
-        return []
-    os.makedirs(dst_dir, exist_ok=True)
-    exported = []
-    for entry in sorted(os.listdir(src_dir)):
-        lower_name = entry.lower()
-        ext = os.path.splitext(lower_name)[1]
-        if lower_name not in OTO_COMPANION_FILES and ext not in COMPANION_EXTS:
-            continue
-        src_path = os.path.join(src_dir, entry)
-        if not os.path.isfile(src_path):
-            continue
-        dst_path = os.path.join(dst_dir, entry)
-        fd, tmp_path = tempfile.mkstemp(prefix=".companion_export_", suffix=".tmp", dir=dst_dir)
-        os.close(fd)
-        try:
-            shutil.copy2(src_path, tmp_path)
-            os.replace(tmp_path, dst_path)
-            exported.append(dst_path)
-        except OSError:
-            if os.path.exists(tmp_path):
-                try:
-                    os.remove(tmp_path)
-                except OSError:
-                    pass
-    return exported
-
-
-export_render_companions = export_oto_companions
 
 
 class VC:
@@ -120,35 +71,7 @@ class VC:
         self.hubert_model = None
         self.config = config
         self.cancel_flag = False
-        self.loaded_sid = ""
-        self.loaded_model_path = ""
-        self.loaded_model_mtime = 0.0
         self._lock = threading.RLock()
-
-    def _resolve_model_path(self, sid: str) -> str:
-        weight_root = (os.getenv("weight_root") or "").strip()
-        if not weight_root and os.path.isdir(os.path.join("assets", "weights")):
-            weight_root = os.path.join("assets", "weights")
-        person = os.path.join(weight_root, sid) if (weight_root and not os.path.isabs(str(sid))) else str(sid)
-        if not os.path.isfile(person) and os.path.isfile(str(sid)):
-            person = str(sid)
-        return person
-
-    def ensure_model_loaded(self, sid: str) -> bool:
-        """โหลดหรือรีโหลดโมเดล .pth อัตโนมัติหากยังไม่ได้โหลด เปลี่ยนชื่อ หรือไฟล์ถูกเทรนอัปเดตใหม่บนดิสก์"""
-        if not sid:
-            return self.net_g is not None and self.pipeline is not None
-        person = self._resolve_model_path(sid)
-        disk_mtime = os.path.getmtime(person) if os.path.isfile(person) else 0.0
-        need_reload = (
-            self.net_g is None
-            or self.pipeline is None
-            or self.loaded_sid != str(sid)
-            or (disk_mtime > 0.0 and disk_mtime != self.loaded_model_mtime)
-        )
-        if need_reload:
-            self.get_vc(sid)
-        return self.net_g is not None and self.pipeline is not None
 
     def cancel_render(self):
         """สั่งยกเลิกการเรนเดอร์แบบชุดกลางคัน (แจ้งผลลงกล่องข้อความเว็บเท่านั้น)"""
@@ -169,9 +92,6 @@ class VC:
         self.tgt_sr = None
         self.pipeline = None
         self.cpt = None
-        self.loaded_sid = ""
-        self.loaded_model_path = ""
-        self.loaded_model_mtime = 0.0
         if release_hubert:
             self.hubert_model = None
         clear_pipeline_caches()
@@ -268,9 +188,6 @@ class VC:
 
             self.pipeline = Pipeline(self.tgt_sr, self.config)
             self.n_spk = self.cpt["config"][-3]
-            self.loaded_sid = str(sid)
-            self.loaded_model_path = person
-            self.loaded_model_mtime = os.path.getmtime(person) if os.path.isfile(person) else 0.0
             n_spk = self.n_spk
             idx_path = get_index_path_from_model(sid)
             index_upd = gr.update(value=idx_path)
@@ -504,35 +421,11 @@ class VC:
                 return
 
             infos = []
-            # ส่งออกไฟล์ oto.ini (และเมทาดาต้า UTAU) จากโฟลเดอร์ต้นทางไปยังโฟลเดอร์ปลายทางทันที
-            oto_exported = []
-            if dir_path and os.path.isdir(dir_path):
-                oto_exported = export_oto_companions(dir_path, opt_root)
-            elif paths:
-                for item in paths:
-                    p_str = str(getattr(item, "name", item) or "")
-                    if os.path.basename(p_str).lower() in OTO_COMPANION_FILES and os.path.isfile(p_str):
-                        dst_p = os.path.join(opt_root, os.path.basename(p_str))
-                        try:
-                            shutil.copy2(p_str, dst_p)
-                            oto_exported.append(dst_p)
-                        except OSError:
-                            pass
-            if oto_exported:
-                exported_names = ", ".join(os.path.basename(p) for p in oto_exported)
-                infos.append(
-                    PoliteLogger.render_event(
-                        "INFO",
-                        f"📄 ส่งออกไฟล์ตั้งค่าเสียง ({exported_names}) ไปยังโฟลเดอร์ปลายทางทันที ({opt_root})",
-                        f"Exported companion files: {exported_names}",
-                        context="BatchRender",
-                    )
-                )
             if skipped_non_audio > 0:
                 infos.append(
                     PoliteLogger.render_event(
                         "INFO",
-                        f"ข้ามไฟล์ที่ไม่ใช่เสียงจำนวน {skipped_non_audio} ไฟล์ (ระบบคัดลอก oto.ini ให้อัตโนมัติแล้ว)",
+                        f"ข้ามไฟล์ที่ไม่ใช่เสียงจำนวน {skipped_non_audio} ไฟล์ (เช่น oto.ini, .txt, .frq)",
                         f"Skipped {skipped_non_audio} non-audio file(s)",
                         context="BatchRender",
                     )

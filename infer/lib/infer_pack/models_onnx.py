@@ -1,10 +1,11 @@
 # ==============================================================================
-# File: models_onnx.py
-# Path: infer\lib\infer_pack\models_onnx.py
-# Description: RVC WebUI Core Module / โมดูลหลัก RVC WebUI
-# Version: 1.3
-# Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
-# [ Original by "RVC-Project" ]
+# 1. Date     : 30/12/2569 BE (30 December 2026 CE)
+# 2. File     : models_onnx.py
+# 3. Version  : 1.4
+# 4. Credits  : Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
+#               [ Original by "RVC-Project" ]
+# 5. Path     : infer\lib\infer_pack\models_onnx.py
+# 6. Purpose  : RVC WebUI ONNX Synthesizer Module (Fixed reverse-flow tuple unpack in ResidualCouplingBlock)
 # ==============================================================================
 import math
 import logging
@@ -157,7 +158,8 @@ class ResidualCouplingBlock(nn.Module):
                 x, _ = flow(x, x_mask, g=g, reverse=reverse)
         else:
             for flow in reversed(self.flows):
-                x = flow(x, x_mask, g=g, reverse=reverse)
+                out = flow(x, x_mask, g=g, reverse=reverse)
+                x = out[0] if isinstance(out, tuple) else out
         return x
 
     def remove_weight_norm(self):

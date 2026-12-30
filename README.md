@@ -51,10 +51,10 @@
 
 | โหมดการทำงาน | ไฟล์เรียกใช้งาน | พอร์ตเริ่มต้น | รายละเอียด |
 | :--- | :--- | :---: | :--- |
-| **Thai RVC WebUI** | `Start-The-Program.bat` / `Program.py` (v6.1) | `9378` | แปลงเสียงร้อง, เตรียม Dataset, เทรนโมเดล RVC และสร้าง Faiss Index |
+| **Thai RVC WebUI** | `Start-The-Program.bat` (v3.5) / `Program.py` (v9.5 All-in-One) | `9378` | แปลงเสียงร้อง 9 แท็บ, 19 Consoles, `/staff` WCAG 2.1 AA, เตรียม Dataset, เทรนโมเดล RVC และสร้าง Faiss Index |
 | **DiffSinger WebUI** | `DiffSinger/Start-The-Program.bat` / `DiffSinger/app.py` | `20320` (DDP `9379`) | เตรียมข้อมูล `.lab`, ฝึกสอน Acoustic / Variance และส่งออก ONNX |
 | **Realtime Voice Changer** | `tools/rvc_for_realtime.py` | — | แปลงเสียงแบบเรียลไทม์ ความหน่วงต่ำ ~170ms (หรือ ~90ms ผ่าน ASIO) |
-| **Runtime & Hardware Tools** | `update_runtime.bat` (v1.3) / `scan_cpu_gpu.py` (v1.2) | — | จัดการ Python/pip/ONNX Backend และสแกน CPU, GPU, PCIe Riser & USB 3.0 |
+| **Runtime & Hardware Tools** | `Install-File.bat` (v2.8) / `update_runtime.bat` (v1.4) / `scan_cpu_gpu.py` (v1.3) | — | ติดตั้งและซ่อมแพ็กเกจ, จัดการ Python/pip/ONNX Backend และสแกน CPU, GPU, PCIe Riser & USB 3.0 |
 
 ---
 
@@ -72,12 +72,12 @@
 
 ## การเตรียมสภาพแวดล้อม (Environment Setup)
 
-ระบบใช้ **Embedded Isolated Runtime** (`runtime\python.exe` — Python 3.10.11 / 3.12.x) ควบคู่กับไบนารีเครื่องมือรวมศูนย์ใน **`runtime\bin\`** (`ffmpeg.exe`, `ffprobe.exe`) และใช้ไฟล์รายการแพ็กเกจหลักเพียงไฟล์เดียวคือ **`requirements.txt` (v3.2)** สำหรับทั้ง RVC และ DiffSinger
+ระบบใช้ **Embedded Isolated Runtime** (`runtime\python.exe` — Python 3.10.11 / 3.12.x) ควบคู่กับไบนารีเครื่องมือรวมศูนย์ใน **`runtime\bin\`** (`ffmpeg.exe`, `ffprobe.exe`) และใช้ไฟล์รายการแพ็กเกจหลักเพียงไฟล์เดียวคือ **`requirements.txt` (v3.3)** สำหรับทั้ง RVC, DiffSinger, Hardware Scanner และ Studio AI Assistant
 
 ### การติดตั้งและเปิดใช้งานสำหรับ Windows (แนะนำ)
-1. ดับเบิลคลิก **`Install-File.bat`** หรือ **`Install_Environment.bat`** เพื่อติดตั้งแพ็กเกจทั้งหมดจาก `requirements.txt` (v3.2)
-2. หากต้องการอัปเดต Python Runtime หรือสลับ ONNX Backend (DirectML / CUDA / CPU) ให้เรียกใช้ **`update_runtime.bat`** (ดูบันทึกที่ `logs\update_runtime.log`)
-3. เปิดใช้งานโปรแกรมหลักผ่าน **`Start-The-Program.bat`** (สำหรับ RVC พอร์ต `9378`) หรือ **`DiffSinger\Start-The-Program.bat`** (สำหรับ DiffSinger พอร์ต `20320`)
+1. ดับเบิลคลิก **`Install-File.bat` (v2.8)** เพื่อติดตั้งและซ่อมแซมแพ็กเกจทั้งหมดจาก `requirements.txt` (v3.3)
+2. หากต้องการอัปเดต Python Runtime หรือสลับ ONNX Backend (DirectML / CUDA / CPU) ให้เรียกใช้ **`update_runtime.bat` (v1.4)** (ดูบันทึกที่ `logs\update_runtime.log`)
+3. เปิดใช้งานโปรแกรมหลักผ่าน **`Start-The-Program.bat` (v3.5)** (สำหรับ RVC พอร์ต `9378` และ `/staff` WCAG 2.1 AA) หรือ **`DiffSinger\Start-The-Program.bat`** (สำหรับ DiffSinger พอร์ต `20320`)
 
 ### ศูนย์กลางโมเดลและไฟล์สำคัญ (Unified Paths)
 
@@ -85,7 +85,7 @@
 | :--- | :--- | :--- |
 | **RMVPE Pitch Extractor** | `assets\rmvpe\rmvpe.onnx` & `assets\rmvpe\rmvpe.pt` | ศูนย์กลางร่วมกันทั้งระบบ RVC และ DiffSinger |
 | **FFmpeg / FFprobe** | `runtime\bin\ffmpeg.exe` & `runtime\bin\ffprobe.exe` | โหลดเข้า `PATH` อัตโนมัติจาก `Program.py` และ `.bat` ทุกตัว |
-| **Unified Requirements** | `requirements.txt` (v3.2) | หลอมรวมทุกภาคส่วน (`numpy==1.26.4`, `omegaconf==2.3.0`) |
+| **Unified Requirements** | `requirements.txt` (v3.3) | หลอมรวมทุกภาคส่วน (`numpy==1.26.4`, `omegaconf==2.3.0`, `google-genai`) |
 | **AutoDsDict / Thai UI** | `DiffSinger\dt_modules\autodsdict.py` & `DiffSinger\strings\TH-th.yaml` | ไฟล์ตัวหลักเพียง 1 เดียวต่อบทบาท (ตรวจสอบรายชื่อทั้งหมดใน `My_Mapping.md`) |
 
 #### ตัวอย่างคำสั่งติดตั้งผ่าน Embedded Runtime (Manual Setup)

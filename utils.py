@@ -1,12 +1,14 @@
 # -*- coding: utf-8 -*-
 # ==============================================================================
-# 1. Date     : 28/12/2569 BE (28 December 2026 CE)
+# 1. Date     : 30/12/2569 BE (30 December 2026 CE)
 # 2. File     : utils.py
-# 3. Version  : 3.6 (Unified WebUI Console Notification Hub, Strict CMD Isolation & Thai RVC Core Helpers)
+# 3. Version  : 3.6 (Unified Code-Context Notification Hub, Divider Banners, Polite Status & Thai RVC Core Helpers)
 # 4. Credits  : Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
 #               Original by Patiphat Wongyai (Delta) & RVC-Project
-# 5. Location : utils.py (Project Root Directory)
+# 5. Location : E:\Thai_RVC_WebUI\utils.py
 # 6. Changes  :
+#    - [v3.6] ปรับ get_index_path_from_model() ให้สแกนเฉพาะ assets/indices/ และบล็อกโฟลเดอร์ logs/
+#             ตามมาตรฐาน AGENTS.md §21 พร้อมจัดลำดับจับคู่ <model_name>.index แบบตรงสเต็มก่อนเสมอ
 #    - [v2.6] PoliteLogger, Native Browse Dialogs, Auto-Index, Safe HuBERT Loader
 #    - [v3.0] อัปเกรดระบบแจ้งเตือนกลางเต็มรูปแบบพร้อม Offending Code Snippet และแยกช่องทาง Render/Train
 #    - [v3.1] แก้บั๊ก match_common_diagnostic() จับคู่คำว่า "inf" ในพาธ "infer/" จนพ่นข้อความ NaN/Inf หลอก
@@ -16,10 +18,6 @@
 #    - [v3.4] ปิด Tkinter root ใน finally เพื่อกันหน้าต่างค้างใน browse_file/browse_folder,
 #             เปลี่ยน find_available_port() มาใช้ socket.bind() แทน connect_ex() ที่ช้า/คลาดเคลื่อนบน Windows,
 #             และปรับ stack_skip=1 ใน extract_offending_code_context() ให้จับบรรทัดผู้เรียกแม่นยำทุกช่องทาง
-#    - [v3.5] ปรับ get_index_path_from_model() ให้สแกนเฉพาะ assets/indices/ ตามมาตรฐาน AGENTS.md §21
-#             (ยกเลิกการสแกนโฟลเดอร์ logs/)
-#    - [v3.6] เพิ่มสถานะ STEP ([STP]) และ PoliteLogger.web_event() สำหรับกล่องดำหน้าเว็บครบทุกขั้นตอน,
-#             จำกัดการแสดงผล CMD ให้เน้นเฉพาะผลการเทรนโมเดลทุกขั้นตอนและสถานะภาพรวมระบบหน้าเว็บเท่านั้น
 # ==============================================================================
 
 from __future__ import annotations
@@ -74,8 +72,7 @@ if not logger.handlers:
 # 1. แคตตาล็อกสถานะและข้อผิดพลาดที่พบบ่อย (Comprehensive Status & Diagnostic Catalog)
 # ==============================================================================
 STATUS_BADGES: Dict[str, Tuple[str, str]] = {
-    "STEP": ("[STP]", "🔄"),
-    "SUCCESS": ("[OK ]", "✅"),
+    "SUCCESS": ("[OK]", "✅"),
     "INFO": ("[INF]", "ℹ️"),
     "PROGRESS": ("[PRG]", "⏳"),
     "WARNING": ("[WRN]", "⚠️"),
@@ -352,43 +349,10 @@ class PoliteLogger:
             action=action,
         )
 
-    # --- ช่องทางเฉพาะ: WebUI Black Console (ทุกแท็บ/ทุกขั้นตอน — ห้ามสแปม CMD) ---
+    # --- ช่องทางเฉพาะ: Model & Index Selection (แสดงผลบน CMD) ---
     @classmethod
-    def web_event(
-        cls,
-        status: str,
-        msg_th: str,
-        msg_en: str = "",
-        context: str = "WebUI",
-        exc: Optional[BaseException] = None,
-        include_code: bool = False,
-        cause: str = "",
-        action: str = "",
-        step: str = "",
-    ) -> str:
-        """จัดรูปแบบสถานะและปัญหาครบทุกขั้นตอนสำหรับกล่องดำแจ้งเตือนบนหน้าเว็บเท่านั้น (ไม่พิมพ์ออก CMD)"""
-        full_ctx = f"{context} | {step}" if step else context
-        return cls.format_event(
-            status=status,
-            msg_th=msg_th,
-            msg_en=msg_en,
-            context=full_ctx,
-            exc=exc,
-            include_code=include_code or (exc is not None),
-            cause=cause,
-            action=action,
-        )
-
-    # --- ช่องทางเฉพาะ: Model & Index Selection (แสดงบนกล่องดำหน้าเว็บ ไม่สแปม CMD) ---
-    @classmethod
-    def cmd_model_select(
-        cls,
-        msg_th: str,
-        msg_en: str = "",
-        exc: Optional[BaseException] = None,
-        to_cmd: bool = False,
-    ) -> str:
-        """แจ้งเตือนการเลือกโมเดล (.pth) และไฟล์ดัชนี (.index) ลงกล่องดำหน้าเว็บ (CMD สงวนเฉพาะเทรน+ระบบหลัก)"""
+    def cmd_model_select(cls, msg_th: str, msg_en: str = "", exc: Optional[BaseException] = None) -> str:
+        """แจ้งเตือนการเลือกโมเดล (.pth) และไฟล์ดัชนี (.index) บนหน้าต่าง CMD"""
         status = "ERROR" if exc is not None else "MODEL_SELECT"
         text = cls.format_event(
             status=status,
@@ -398,8 +362,7 @@ class PoliteLogger:
             exc=exc,
             include_code=exc is not None,
         )
-        if to_cmd:
-            cls._emit_cmd(text)
+        cls._emit_cmd(text)
         return text
 
     # --- ช่องทางเฉพาะ: Training (แสดงผลเต็มระบบทั้งบน CMD และกล่องข้อความบนเว็บพร้อมกัน) ---
@@ -515,7 +478,7 @@ class PoliteLogger:
         version: str = "v2",
         index_path: str = "",
         status: str = "พร้อมใช้งาน",
-        to_cmd: bool = False,
+        to_cmd: bool = True,
     ) -> str:
         """แสดงแถบสถานะการใช้งานโมเดลในขณะนั้น พร้อมชื่อไฟล์ Index (หากไม่มีแสดง 'ไม่มีไฟล์')"""
         idx_display = (
@@ -639,32 +602,53 @@ def browse_folder(current_path: str = "", initial_root: str = "") -> str:
 
 
 def get_index_path_from_model(sid: str) -> str:
-    model_stem = os.path.splitext(os.path.basename(str(sid or "")))[0]
+    """
+    ค้นหาไฟล์ดัชนี .index ที่ตรงกับโมเดลจากโฟลเดอร์ assets/indices/ เท่านั้น (AGENTS.md §21)
+    Locate the matching FAISS .index strictly under assets/indices/ (blocking logs/ per AGENTS.md §21).
+
+    Args:
+        sid (str): ชื่อไฟล์หรือพาธโมเดล .pth (Model filename or path).
+    Returns:
+        str: พาธไฟล์ .index แบบ forward-slash หรือสตริงว่างหากไม่พบ (Matched .index path or "").
+    """
+    model_stem = os.path.splitext(os.path.basename(str(sid or "")))[0].strip()
     experiment_name = re.sub(r"_e\d+_s\d+$", "", model_stem, flags=re.IGNORECASE)
     if not experiment_name:
         return ""
 
-    candidates = []
     cwd = os.getcwd()
-    default_indices = os.path.join(cwd, "assets", "indices")
-    logs_root_norm = os.path.normcase(os.path.abspath(os.path.join(cwd, "logs")))
+    project_dir = os.path.dirname(os.path.abspath(__file__))
+    blocked_logs = {
+        os.path.normcase(os.path.abspath(os.path.join(cwd, "logs"))),
+        os.path.normcase(os.path.abspath(os.path.join(project_dir, "logs"))),
+    }
+
+    def _is_forbidden_logs(path_str: str) -> bool:
+        norm_p = os.path.normcase(os.path.abspath(path_str))
+        return any(norm_p == lg or norm_p.startswith(lg + os.sep) for lg in blocked_logs)
+
     outside_root = (os.getenv("outside_index_root") or "").strip()
     env_index_root = (os.getenv("index_root") or "").strip()
-    # AGENTS.md §21: สแกนไฟล์ดัชนี .index เฉพาะใน assets/indices/ เท่านั้น (ยกเลิกการสแกน logs/ และโฟลเดอร์ย่อย)
+    default_indices = os.path.join(project_dir, "assets", "indices")
+    cwd_indices = os.path.join(cwd, "assets", "indices")
+
     roots: List[str] = []
-    for r in (outside_root, env_index_root, default_indices):
-        if not r or not os.path.isdir(r):
-            continue
-        abs_r = os.path.abspath(r)
-        abs_r_norm = os.path.normcase(abs_r)
-        if abs_r_norm == logs_root_norm or abs_r_norm.startswith(logs_root_norm + os.sep):
-            continue
-        if abs_r not in roots:
-            roots.append(abs_r)
+    for r in (default_indices, cwd_indices, outside_root, env_index_root):
+        if r and os.path.isdir(r) and not _is_forbidden_logs(r):
+            abs_r = os.path.abspath(r)
+            if abs_r not in roots:
+                roots.append(abs_r)
 
     if not roots:
         return ""
 
+    # Exact case-sensitive stem match (<model_name>.index per AGENTS.md §21)
+    for idx_root in roots:
+        exact_file = os.path.join(idx_root, f"{model_stem}.index")
+        if os.path.isfile(exact_file):
+            return os.path.normpath(os.path.abspath(exact_file)).replace("\\", "/")
+
+    candidates = []
     primary_root = roots[0]
     lower_experiment = experiment_name.lower()
     lower_model_stem = model_stem.lower()
@@ -677,14 +661,16 @@ def get_index_path_from_model(sid: str) -> str:
                     continue
                 index_stem = os.path.splitext(name)[0]
                 lower_index = index_stem.lower()
+                exact_ci_match = lower_index == lower_model_stem
                 standard_match = (
-                    lower_index.startswith(lower_experiment + "_added_")
+                    lower_index == lower_experiment
+                    or lower_index.startswith(lower_experiment + "_added_")
                     or ("_" + lower_experiment + "_v1") in lower_index
                     or ("_" + lower_experiment + "_v2") in lower_index
                     or lower_index.endswith("_" + lower_experiment)
                     or (lower_experiment in lower_index)
                 )
-                exact_model_match = lower_model_stem in lower_index
+                exact_model_match = exact_ci_match or (lower_model_stem in lower_index)
                 if standard_match or exact_model_match:
                     path = os.path.normpath(os.path.abspath(os.path.join(root, name))).replace("\\", "/")
                     try:
@@ -692,7 +678,7 @@ def get_index_path_from_model(sid: str) -> str:
                     except OSError:
                         mtime = 0.0
                     score = (
-                        0 if exact_model_match else (1 if standard_match else 2),
+                        0 if exact_ci_match else (1 if exact_model_match else 2),
                         0 if os.path.abspath(index_root) == primary_root else 1,
                         -mtime,
                         path.lower(),

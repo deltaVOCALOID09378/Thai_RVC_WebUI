@@ -3,19 +3,17 @@
 # File: utils.py
 # Path: infer\lib\train\utils.py
 # Description: RVC WebUI Core Module / โมดูลหลัก RVC WebUI
-# Version: 1.7
+# Version: 1.6
 # Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
 # [ Original by "RVC-Project" ]
 # ==============================================================================
-# Date: 27/12/2569 BE (27 December 2026 CE)
+# Date: 18/12/2569 BE (18 December 2026 CE)
 # Changes:
 #   - v1.6: Remove top-level logging.basicConfig(DEBUG) spam, eliminate bare excepts,
 #           add atomic checkpoint saving, fix latest_checkpoint_path digit sorting
 #           (basename only) and empty-list guard, handle UTF-8 BOM/blank lines in
 #           load_filepaths_and_text, fix mutable default args in summarize, and
 #           close file handles cleanly in check_git_hash.
-#   - v1.7: Normalize integer PCM WAVs (int16/int32/uint8) to [-1.0, 1.0] float32 and
-#           sanitize NaN/Inf in load_wav_to_torch() to prevent Mel loss explosion.
 
 import argparse
 import glob
@@ -253,23 +251,7 @@ def plot_alignment_to_numpy(alignment, info=None):
 
 def load_wav_to_torch(full_path):
     sampling_rate, data = read(full_path)
-    if data.ndim > 1:
-        data = data.mean(axis=1)
-    if np.issubdtype(data.dtype, np.integer):
-        if data.dtype == np.int16:
-            audio = data.astype(np.float32) / 32768.0
-        elif data.dtype == np.int32:
-            audio = data.astype(np.float32) / 2147483648.0
-        elif data.dtype == np.uint8:
-            audio = (data.astype(np.float32) - 128.0) / 128.0
-        else:
-            max_i = float(np.iinfo(data.dtype).max)
-            audio = data.astype(np.float32) / max(1.0, max_i)
-    else:
-        audio = data.astype(np.float32, copy=False)
-    if audio.size > 0 and not np.isfinite(audio).all():
-        audio = np.nan_to_num(audio, nan=0.0, posinf=0.0, neginf=0.0)
-    return torch.FloatTensor(audio), sampling_rate
+    return torch.FloatTensor(data.astype(np.float32)), sampling_rate
 
 
 def load_filepaths_and_text(filename, split="|"):

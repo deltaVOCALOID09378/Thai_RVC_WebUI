@@ -1,20 +1,24 @@
+# -*- coding: utf-8 -*-
 # ==============================================================================
-# 1. Date     : 27/12/2569 BE (27 December 2026 CE)
+# 1. Date     : 30/12/2569 BE (30 December 2026 CE)
 # 2. File     : scan_cpu_gpu.py
-# 3. Version  : v1.2 (Quick Hardware Scanner: CPU, GPU, PCIe Riser & USB 3.0)
+# 3. Version  : 1.4 (Standalone Hardware Scanner: CPU, GPU, PCIe Riser & USB 3.0)
 # 4. Credits  : Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
 #               Original by DELTA SYNTH
-# 5. Location : E:\Thai_RVC_WebUI\Thai_RVC_WebUI\scan_cpu_gpu.py
+# 5. Location : scan_cpu_gpu.py (Project Root Directory)
 # 6. Purpose  : สแกน CPU, GPU ทั้งหมด (รวม AMD/NVIDIA/Intel), อุปกรณ์ PCIe Riser
-#               และ USB 3.0 ผ่าน PowerShell CIM บน Windows พร้อมตรวจ ONNX Runtime /
-#               Scan CPU, all GPUs (incl. AMD/NVIDIA/Intel), PCIe & USB 3.0
-#               devices via PowerShell CIM on Windows and check ONNX Runtime.
+#               และ USB 3.0 ผ่าน PowerShell CIM บน Windows พร้อมตรวจ ONNX Runtime
+#               แบบ Standalone 100% (ไม่ import Program.py เพื่อป้องกันการเปิด WebUI ซ้อน)
 # ==============================================================================
 
+from __future__ import annotations
+
+import io
 import json
 import platform
 import subprocess
 import sys
+from contextlib import redirect_stdout
 from typing import Any, Dict, List, Optional
 
 
@@ -127,10 +131,6 @@ def run_ps_json(command: str, timeout: int = DEFAULT_PS_TIMEOUT) -> List[Dict[st
 
     Returns:
         รายการ dict จากผลลัพธ์ JSON หรือ list ว่างเมื่อเกิดข้อผิดพลาด (Parsed list or []).
-
-    Notes:
-        ป้องกันการค้าง (hang) และ JSONDecodeError จากข้อความเตือนของ PowerShell
-        Guards against hangs and JSONDecodeError caused by noisy stdout or timeouts.
     """
     full_cmd = [
         "powershell",
@@ -234,7 +234,7 @@ def main() -> None:
     _ensure_utf8_console()
 
     print("=" * 72, flush=True)
-    print("  DELTA SYNTH - CPU, GPU, PCIe Riser & USB 3.0 Quick Scanner (v1.2)", flush=True)
+    print("  DELTA SYNTH - CPU, GPU, PCIe Riser & USB 3.0 Quick Scanner (v1.4)", flush=True)
     print("=" * 72, flush=True)
 
     is_windows = platform.system() == "Windows"
@@ -320,6 +320,28 @@ def main() -> None:
 
     print("\n" + "=" * 72, flush=True)
 
+
+def run_hardware_scan_report() -> str:
+    """
+    รันการสแกนฮาร์ดแวร์และคืนรายงานเป็นข้อความ (รองรับผู้เรียกแบบ API)
+    Run hardware scan and return the formatted report text.
+
+    Returns:
+        str: รายงานผลการสแกน CPU/GPU/ONNX (Formatted hardware report).
+    """
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        main()
+    return buf.getvalue()
+
+
+__all__ = [
+    "DEFAULT_PS_TIMEOUT",
+    "main",
+    "run_hardware_scan_report",
+    "run_ps_json",
+    "scan_windows_hardware",
+]
 
 if __name__ == "__main__":
     main()

@@ -5,7 +5,7 @@
 # Path: tools\app.py
 # Date: 28/12/2569 BE (28 December 2026 CE)
 # Description: RVC WebUI Core Module / โมดูลระบบ RVC WebUI
-# Version: 2.3
+# Version: 2.4
 # Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
 # [ Original by "RVC-Project" ]
 # ==============================================================================
@@ -57,7 +57,8 @@ index_paths = []
 if os.path.exists(index_root):
     for root, _dirs, files in os.walk(index_root, topdown=False):
         for name in files:
-            if name.endswith(".index") and "trained" not in name:
+            low_name = name.lower()
+            if low_name.endswith(".index") and "trained" not in low_name:
                 index_paths.append("%s/%s" % (root, name))
 
 

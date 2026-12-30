@@ -1,4 +1,4 @@
-// File: .vscode/settings.json | Version: 1.1
+// File: .vscode/settings.json | Version: 1.2
 // Made And Checked By DELTA SYNTH & Gemini AI
 // Original by ท่านเดลต้า
 {
@@ -80,8 +80,8 @@
         "PYTHONUTF8": "1",
         "PYTHONIOENCODING": "utf-8",
         "PYTHONUNBUFFERED": "1",
-        "NO_PROXY": "localhost,127.0.0.1,0.0.0.0",
-        "no_proxy": "localhost,127.0.0.1,0.0.0.0",
+        "NO_PROXY": "localhost,127.0.0.1,0.0.0.0,::1",
+        "no_proxy": "localhost,127.0.0.1,0.0.0.0,::1",
         "GRADIO_ANALYTICS_ENABLED": "False",
         "weight_root": "${workspaceFolder}/assets/weights",
         "index_root": "${workspaceFolder}/assets/indices",

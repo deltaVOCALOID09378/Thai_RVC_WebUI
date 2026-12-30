@@ -33,7 +33,7 @@
 /env/
 /ENV/
 .Python
-_snapshots/
+
 # ------------------------------------------------------------------------------
 # 2. AI Agent Archive, Backups, Import Staging & Inactive Files
 # ------------------------------------------------------------------------------
@@ -57,6 +57,9 @@ Backup/
 Chat History/
 /history/
 history/
+/_snapshots/
+_snapshots/
+.cwd_shim
 _IMPORT_BACKUP_*/
 _IMPORT_REVIEW_*/
 _IMPORT_REPORT_*.csv

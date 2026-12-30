@@ -1,9 +1,9 @@
 # My_Mapping — แผนที่โครงสร้างโปรเจกต์
 
 - **โปรเจกต์:** Thai_RVC_WebUI (My Computer (2)\Thai_RVC_WebUI)
-- **อัปเดตล่าสุด:** 28-12-2026 เวลา 14:31 น.
-- **อ้างอิงแบบแผนจาก:** AGENTS.md (v6.0 + §21), About-Project.md (v7.1), SPARK_THAI_RVC_BLUEPRINT.md (v3.4.0)
-- **ไฟล์ในขอบเขตการสแกน:** 438 ไฟล์หลัก (765 ไฟล์ทั้งระบบรวม Submodule) | สแกนครบ 438/438 (100%) | ยกเว้นพื้นที่พิเศษตามหัวข้อ 5
+- **อัปเดตล่าสุด:** 20-12-2026 เวลา 05:07 น.
+- **อ้างอิงแบบแผนจาก:** AGENTS.md (v6.0), About-Project.md (v7.0), SPARK_THAI_RVC_BLUEPRINT.md (v3.4.0)
+- **ไฟล์ในขอบเขตชุดอัปเดต:** 24 ไฟล์ | สแกนครบ 24/24 (100%) | ยกเว้น 6 พื้นที่พิเศษ (ดูหัวข้อ 5)
 
 ## 1. โครงสร้างโฟลเดอร์ (Directory Tree)
 ```text
@@ -19,9 +19,7 @@ Thai_RVC_WebUI/                         # [Active Sync] Google Drive > My Comput
 ├── Update_From_Drive.bat               # ตัวดึงอัปเดตอัตโนมัติพร้อม AST Check (v1.3.0)
 ├── run_thai_finetune.bat               # ตัวเรียก Fine-Tune ภาษาไทย (v1.1)
 ├── run_thai_finetune.py                # ไปป์ไลน์ Fine-Tune ภาษาไทยครบวงจร (v1.3)
-├── utils.py                            # ระบบ Log แยก WebUI/CMD, Hardware Guard และ Exception Handler (v3.6)
-├── staff.py                            # เซิร์ฟเวอร์หลังบ้าน + Hot-Reload ASGI Host + High-Concurrency Queue (v1.3)
-├── Program.py                          # หน้าเว็บ Gradio UI (16 กล่องดำ + oto/.ds/.csv + ONNX 2 โหมด/.emb + Acoustic .ckpt->.pth) (v6.3)
+├── utils.py                            # ระบบ Log, Hardware Guard และ Exception Handler (v3.4)
 ├── infer/
 │   ├── modules/train/
 │   │   ├── train.py                    # ลูปฝึกสอน RVC หลัก + Pretrain v1/v2 Guard (v3.4)
@@ -37,7 +35,7 @@ Thai_RVC_WebUI/                         # [Active Sync] Google Drive > My Comput
 │       ├── utils.py                    # HParams & Training Helpers (v1.6)
 │       ├── losses.py                   # Generator/Discriminator/KL Losses (v1.4)
 │       ├── mel_processing.py           # STFT & Mel-Spectrogram Pipeline (v1.4)
-│       └── process_ckpt.py             # ส่งออกน้ำหนักโมเดล .pth และแปลง Acoustic Model .ckpt -> .pth (v1.7)
+│       └── process_ckpt.py             # ส่งออกน้ำหนักโมเดล .pth (v1.5)
 ├── tools/                              # เครื่องมือเสริม (export_onnx.py, infer_cli.py ฯลฯ)
 ├── history/                            # บันทึกประวัติการทำงานตามมาตรฐาน save-and-summary
 └── runtime/                            # [Read-only] Embedded Python 3.12.10 ห้ามแก้ไข
@@ -46,23 +44,17 @@ Thai_RVC_WebUI/                         # [Active Sync] Google Drive > My Comput
 ## 2. ทะเบียนไฟล์ (File Registry)
 | Path | ประเภท | หน้าที่ | เวอร์ชัน | พึ่งพา (Depends on) | ถูกใช้โดย (Used by) | สถานะ |
 |---|---|---|---|---|---|---|
-| `About-Project.md` | Markdown | แผนแม่บทและทะเบียนซอร์สโค้ดหลัก | v7.1 | `AGENTS.md` | ทีมพัฒนา / AI Agent | Active |
-| `My_Mapping.md` | Markdown | แผนที่ตำแหน่งไฟล์และความครอบคลุม 100% | v1.8 | `About-Project.md` | ทีมพัฒนา / AI Agent | Active |
-| `HANDOFF.md` | Markdown | บันทึกสถานะส่งต่องานล่าสุด | v1.0 | `history/` | ทีมพัฒนา / AI Agent | Active |
+| `About-Project.md` | Markdown | แผนแม่บทและทะเบียนซอร์สโค้ดหลัก | v7.0 | `AGENTS.md` | ทีมพัฒนา / AI Agent | Active |
+| `My_Mapping.md` | Markdown | แผนที่ตำแหน่งไฟล์และความครอบคลุม 100% | v1.0 | `About-Project.md` | ทีมพัฒนา / AI Agent | Active |
+| `Handoff.md` | Markdown | บันทึกสถานะส่งต่องานล่าสุด | v1.0 | `history/` | ทีมพัฒนา / AI Agent | Active |
 | `SPARK_THAI_RVC_BLUEPRINT.md` | Markdown | พิมพ์เขียวสถาปัตยกรรมและซิงค์ | v3.4.0 | `AGENTS.md` | ทีมพัฒนา / AI Agent | Active |
 | `.gitignore` | Config | กรองไฟล์ขยะ แคช ไบนารี และความลับ | v2.7.0 | — | Git / GitHub | Active |
-| `Start-The-Program.bat` | Batch | ตัวเปิดโปรแกรมหลัก Isolated Runtime (`staff.py` + `Program.py` fallback, `httpx<1.0`) | v3.3 | `runtime\python.exe`, `staff.py`, `Program.py` | ผู้ใช้งาน | Active |
+| `Start-The-Program.bat` | Batch | ตัวเปิดโปรแกรมหลัก Isolated Runtime | v3.1 | `runtime\python.exe`, `Program.py` | ผู้ใช้งาน | Active |
 | `Sync_Project_From_Drive.bat` | Batch | ซิงค์โปรเจกต์จาก `My Computer (2)` | v1.2 | `runtime\python.exe` | ผู้ใช้งาน | Active |
-| `Update_From_Drive.bat` | Batch | ดึงอัปเดตไฟล์หลักจาก Google Drive | v1.8.0 | `runtime\python.exe`, Google Drive | ผู้ใช้งาน | Active |
-| `update_runtime.bat` | Batch | จัดการ Portable Python, Pip และ Multi-GPU Backend (Pure CRLF + ASCII) | v1.4 | `runtime\python.exe`, `requirements.txt` | ผู้ใช้งาน | Active |
-| `tools/app.py` | Python | Gradio Live Demo สำหรับ RVC Single Inference (AGENTS.md §21 Prefix Guard) | v2.3 | `configs/config.py`, `infer/modules/vc/modules.py` | ผู้ใช้งาน | Active |
-| `.vscode/settings.json` | JSONC | การตั้งค่า VS Code Workspace และตัวแปรแวดล้อม (`index_root=assets/indices`) | v1.1 | `AGENTS.md §21` | VS Code / Antigravity | Active |
-| `.vscode/launch.json` | JSONC | การตั้งค่าดีบักโปรแกรม (`index_root=assets/indices`) | v1.2 | `AGENTS.md §21` | VS Code Debugger | Active |
+| `Update_From_Drive.bat` | Batch | ดึงอัปเดตไฟล์หลักจาก Google Drive | v1.4.0 | `runtime\python.exe`, Google Drive | ผู้ใช้งาน | Active |
 | `run_thai_finetune.bat` | Batch | ตัวเรียกไปป์ไลน์ Fine-Tune ภาษาไทย | v1.1 | `runtime\python.exe`, `run_thai_finetune.py` | ผู้ใช้งาน | Active |
 | `run_thai_finetune.py` | Python | ไปป์ไลน์ Preprocess -> Train -> Index | v1.3 | `preprocess.py`, `train.py`, `extract_*` | `run_thai_finetune.bat` | Active |
-| `staff.py` | Python | Backend Server, StaffHub & Hot-Reload ASGI Host (Port 9379 DDP Reserve, Fast Port Lock, AI Provider Status) | v1.4 | `Program.py`, `configs/config.py`, `infer/modules/vc/modules.py` | `Start-The-Program.bat`, ผู้ใช้งาน | Active |
-| `Program.py` | Python | Gradio WebUI (16 Black Consoles + oto/.ds/.csv + Dual-Mode ONNX/.emb + Acoustic CKPT->PTH + job_mgr Guard) | v6.4 | `staff.py`, `utils.py`, `infer/modules/vc/*`, `infer/modules/onnx/*`, `infer/modules/train/*` | `staff.py`, ผู้ใช้งาน | Active |
-| `utils.py` | Python | Log แยก WebUI/CMD (`web_event`), Hardware Guard, AGENTS.md §21 & Exception Handler | v3.6 | `configs/config.py` | `Program.py`, `infer/modules/vc/modules.py` | Active |
+| `utils.py` | Python | Log, Hardware Guard & Exception Handler | v3.4 | `configs/config.py` | `Program.py`, `infer-web.py` | Active |
 | `infer/modules/train/train.py` | Python | ลูปฝึกสอน RVC หลัก + Pretrain Guard | v3.4 | `rvc_train_utils.py`, `infer/lib/train/*` | `Program.py`, `run_thai_finetune.py` | Active |
 | `infer/modules/train/rvc_train_utils.py` | Python | Checkpoint, Smart Pretrain & Auto-Rebuild Filelist | v2.1 | `torch` | `train.py` | Active |
 | `infer/modules/train/preprocess.py` | Python | แบ่งช่วงและทำความสะอาดเสียง WAV | v3.4 | `scipy`, `librosa`, `infer/lib/audio.py` | `Program.py`, `run_thai_finetune.py` | Active |
@@ -74,16 +66,8 @@ Thai_RVC_WebUI/                         # [Active Sync] Google Drive > My Comput
 | `infer/lib/train/utils.py` | Python | HParams & Training Helpers | v1.6 | `torch`, `json` | `train.py`, `data_utils.py` | Active |
 | `infer/lib/train/losses.py` | Python | Generator/Discriminator/KL Losses | v1.4 | `torch` | `train.py` | Active |
 | `infer/lib/train/mel_processing.py` | Python | STFT & Mel-Spectrogram Pipeline | v1.4 | `torch`, `librosa` | `train.py`, `data_utils.py` | Active |
-| `infer/lib/train/process_ckpt.py` | Python | ส่งออกโมเดล `.pth` และแปลง Acoustic Model `.ckpt` -> `.pth` | v1.7 | `torch` | `train.py`, `Program.py` | Active |
-| `infer/modules/vc/modules.py` | Python | คลาส VC + โอนไฟล์ประกอบ `oto.ini`, `.ds`, `.csv` ทันทีแบบ Atomic | v2.3 | `utils.py`, `pipeline.py` | `Program.py`, `staff.py` | Active |
-| `infer/modules/onnx/export.py` | Python | ส่งออก RVC ONNX 2 โหมด (Standard และ DiffSinger AI Variance + `.emb` + `dsconfig.yaml`) | v2.6 | `torch`, `numpy`, `models_onnx.py` | `Program.py` | Active |
-| `tools/gemini_live_assistant.py` | Python | ตัวเชื่อมต่อผู้ช่วย AI สองเส้นทาง (Gemini Live/Text + OpenRouter Failover Bridge) | v1.1.0 | `google-genai`, `httpx` | `staff.py`, ผู้ใช้งาน | Active |
-| `history/28-12-2026_00-05.น.md` | Markdown | บันทึกประวัติปิดงานรอบแก้บั๊ก Gradio Queue/การแจ้งเตือนไม่ตอบสนอง + §21 | v1.0 | — | `HANDOFF.md` | Active |
-| `history/28-12-2026_07-10.น.md` | Markdown | บันทึกประวัติปิดงานรอบตรวจสอบทั้งโปรเจกต์ (`check-and-fix-all-bug2` Phase 0–8) | v1.0 | — | `HANDOFF.md` | Active |
-| `history/28-12-2026_07-54.น.md` | Markdown | บันทึกประวัติปิดงานรอบอัปเกรดกล่องดำ WebUI 15 จุด แยก CMD และตอบสนอง < 1 วินาที (`Program.py` v6.2) | v1.0 | — | `HANDOFF.md` | Active |
-| `history/28-12-2026_09-00.น.md` | Markdown | บันทึกประวัติเพิ่มโอนไฟล์ `oto.ini/.ds/.csv`, ONNX 2 โหมด + `.emb` และแปลง Acoustic `.ckpt` -> `.pth` (`Program.py` v6.3) | v1.0 | — | `HANDOFF.md` | Active |
-| `history/28-12-2026_11-45.น.md` | Markdown | บันทึกประวัติปรับสมดุลระบบทั้งโปรเจกต์ (`staff.py` v1.4) และเพิ่ม OpenRouter AI Bridge (`gemini_live_assistant.py` v1.1.0) | v1.0 | — | `HANDOFF.md` | Active |
-| `history/28-12-2026_14-31.น.md` | Markdown | บันทึกประวัติจูนระบบขั้นสุดท้าย (`/check-and-fix-all-bug` 446 ไฟล์ 0 Error, `httpx<1.0`, `§21`, `job_mgr` Guard) | v1.0 | — | `HANDOFF.md` | Active |
+| `infer/lib/train/process_ckpt.py` | Python | ส่งออกและบีบอัดไฟล์โมเดล `.pth` | v1.5 | `torch` | `train.py`, `Program.py` | Active |
+| `history/20-12-2026_05-07.น.md` | Markdown | บันทึกประวัติปิดงานรอบล่าสุด | v1.0 | — | `Handoff.md` | Active |
 
 ## 3. จุดเริ่มต้นและเส้นทางการทำงานหลัก (Entry Points & Main Flows)
 - **เปิดใช้งาน WebUI:** `Start-The-Program.bat` -> `runtime\python.exe` -> `Program.py` (Port 9378) -> `utils.py`
@@ -111,6 +95,7 @@ Thai_RVC_WebUI/                         # [Active Sync] Google Drive > My Comput
 | วันที่ | Path เดิม | Path ใหม่ / การดำเนินการ | เหตุผล | จุดอ้างอิงที่อัปเดตแล้ว |
 |---|---|---|---|---|
 | 20-12-2026 | `Google Drive > Thai_RVC_WebUI_v1` (เครื่อง OS เดิม) | `Google Drive > My Computer (2) > Thai_RVC_WebUI` (ย้ายศูนย์กลางซิงค์) | ผู้ใช้เปลี่ยน OS ใหม่และต้องการซิงค์ผ่าน `My Computer (2)` | `Update_From_Drive.bat` (v1.3.0), `Sync_Project_From_Drive.bat` (v1.2), `SPARK_THAI_RVC_BLUEPRINT.md` (v3.4.0), `About-Project.md` (v7.0), `My_Mapping.md` (v1.0) |
+| 30-12-2026 | `Export The Project/Thai_RVC_DiffSinger_Pretrained_All.zip.tmp` | ลบออก (ได้รับอนุมัติจากผู้ใช้) | คืนพื้นที่ดิสก์ 3,056.29 MB (~2.98 GiB) จากไฟล์ชั่วคราวค้าง (`ORG-001`) | `HANDOFF.md`, `My_Mapping.md` |
 
 ## 7. หมายเหตุจากผู้ใช้ (Manual Notes — ห้ามลบ)
 - โฟลเดอร์ `My Computer (2)` มีโฟลเดอร์ `Thai_RVC_WebUI` ว่างเปล่าซ้ำอยู่อีก 1 โฟลเดอร์ สามารถลบออกได้เพื่อป้องกัน Google Drive for Desktop สับสน
@@ -135,14 +120,20 @@ Thai_RVC_WebUI/                         # [Active Sync] Google Drive > My Comput
 | `DiffSinger/autoclean.py` | — | ทำความสะอาดเสียงอัตโนมัติสำหรับ DiffSinger | Audited & Synced |
 | `Update_From_Drive.bat` | v1.6.0 | สคริปต์ดึงอัปเดตทุกไฟล์จาก Google Drive (0 dead IDs) | Audited & Synced |
 
+## อัปเดตแผนที่ไฟล์รอบตรวจสอบโหมด Standalone (30-12-2026 เวลา 19:31 น. — v1.4)
+- **โหมดที่ใช้งานจริง:** Standalone (`Program.py` v5.4 + ชุด 46 ไฟล์จาก `Thai_RVC_WebUI_Complete_Update_46files_MyComputer2.zip` — ไม่มี `staff.py`)
+- **ความครอบคลุมการสแกน:** `1,427 / 1,427` ไฟล์ (`797` Scanned + `630` Excluded Binary/Asset Read-only) = **100.0%**
 
-## อัปเดตสถาปัตยกรรมแยกศูนย์ควบคุมหลังบ้าน (27-12-2026)
-- `staff.py` (v1.2) — ศูนย์เปิดเซิร์ฟเวอร์หลังบ้าน (`StaffHub` + `initialized=True`), `SubprocessCoordinator.terminate_all()`, หน้าควบคุม `/staff`, API `/api/staff/*`, DiffSinger AI (`:20320`), และ `index_root=assets/indices` (`AGENTS.md §21`)
-- `Program.py` (v6.1) — หน้าเว็บ UI & 3-Slot Ordered Batch Render Queue (`#1 -> #2 -> #3` พร้อมเส้นคั่นและเลือกโมเดลล่วงหน้า), ส่งออก `oto.ini` ทันที, มาตรฐาน FAISS `assets/indices/<model_name>.index`, และ Graceful Save-and-Stop
-- `infer/lib/audio.py` (v2.0) — Lazy-load PyAV (`_get_av()`) ป้องกันบล็อกสตาร์ทอัพ/Hot-Reload
-- `infer/modules/vc/modules.py` (v2.2) & `infer/modules/vc/utils.py` (v2.0) — `ensure_model_loaded()`, `export_oto_companions()` (`oto.ini` export), และค้นหาดัชนีเฉพาะ `assets/indices/`
-- `infer/modules/train/preprocess.py` (v3.4), `train.py` (v3.5), `extract_f0_*.py` (v2.7/v2.8), `extract_feature_print.py` (v3.1), `infer/lib/train/utils.py` (v1.7), `data_utils.py` (v1.5), `process_ckpt.py` (v1.6) — ชุดเทรน RVC มาตรฐาน float32, ป้องกันแคชเก่า (`mtime`), ป้องกัน `int16` ระเบิด, และบันทึกโมเดลเมื่อหยุดกลางคัน
-- `tools/verify_project_health.py` (v1.1) — ตัวตรวจสอบสุขภาพโค้ดเบสทั้งระบบ (ข้ามโฟลเดอร์ไบนารี/checkpoint ขนาดใหญ่)
-- `DiffSinger/` (Submodule -> `https://github.com/deltaVOCALOID09378/Thai-Fix-DiffSinger.git` @ `af8dff3`) — หลอมโค้ดโลคอลและ Remote เป็นหนึ่งเดียวพร้อม `.gitignore` ฉบับสมบูรณ์
-- `Start-The-Program.bat` (v3.2) — สคริปต์เปิดตัวหลักเรียก `staff.py` บนพอร์ต `9378` (พร้อม fallback `Program.py`)
-- `Update_From_Drive.bat` (v1.8.0) — อัปเดตรายการซิงก์ครบชุดรวม `staff.py`, `Program.py`, `Start-The-Program.bat`
+| พาธในโปรเจกต์ | เวอร์ชัน | หน้าที่หลัก | สถานะ |
+|---|---:|---|---|
+| `Program.py` | v5.6 | WebUI หลักโหมด Standalone (พอร์ต 9378 — รักษาตรรกะเทรน/เรนเดอร์เดิม + สอดคล้อง `AGENTS.md §21`) | Updated & Verified |
+| `Start-The-Program.bat` | v3.1 | ตัวเปิด `Program.py` ผ่าน `runtime\python.exe` (ASCII 100%, No BOM) | Preserved & Verified |
+| `infer/modules/vc/utils.py` | v2.1 | โหลด HuBERT & ค้นหาดัชนี `.index` เฉพาะใน `assets/indices/` (`AGENTS.md §21`) | Updated & Verified |
+| `utils.py` | v3.6 | `PoliteLogger`, Hardware Guard & ค้นหาดัชนี `.index` เฉพาะใน `assets/indices/` (`§21`) | Updated & Verified |
+| `scan_cpu_gpu.py` | v1.4 | สแกน CPU/GPU/PCIe/ONNX แบบ Standalone 100% (ไม่ import `Program.py`) | Fixed & Verified |
+| `Prepare_Pretrained_Models.py` | v1.2 | จัดเตรียม/ตรวจ/แพ็กโมเดล Pretrain RVC+DiffSinger แบบ Standalone 100% | Fixed & Verified |
+| `tools/verify_assistant_and_hub.py` | v1.9 | สคริปต์ตรวจ AST/Config/`§21`/AI Assistant/Standalone Tools (รองรับ Standalone & StaffHub) | Fixed & Verified |
+| `.vscode/settings.json` | v1.2 | คอนฟิก VS Code JSONC (เพิ่ม `::1` ใน `NO_PROXY`/`no_proxy` ให้ตรงกับ `launch.json`) | Fixed & Verified |
+| `history/30-12-2026_19-39.น.md` | v1.0 | บันทึกประวัติปิดงานและรายงานผลปรับ `§21` + ซิงก์ GitHub | Active |
+
+
