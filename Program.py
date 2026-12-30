@@ -2,11 +2,17 @@
 # ==============================================================================
 # 1. Date     : 30/12/2569 BE (30 December 2026 CE)
 # 2. File     : Program.py
-# 3. Version  : 5.6
+# 3. Version  : 5.8
 # 4. Credits  : Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
 #               Original by RVC-Project
 # 5. Location : Program.py (Project Root Directory)
 # 6. Changes  :
+#    - v5.8: Zero-Silence Instant Response & Coordination Upgrade: added _ack_cmd()
+#            immediate CMD/WebUI acknowledgement across all actions (model select,
+#            single/batch/bg render, UVR5, ONNX, OpenUtau, preprocess, F0/feature,
+#            train, index, VRAM clear, cancel, refresh), live subprocess stdout echo
+#            to CMD in _run_logged_subprocess(), queue=False on lightweight UI buttons,
+#            and clear startup URL banner without altering training/audio DSP logic.
 #    - v5.6: Aligned FAISS .index storage & scanning 100% with AGENTS.md §21:
 #            DEFAULT_INDEX_ROOT=assets/indices, guard against logs/ env paths,
 #            save <exp_name>.index directly to assets/indices/ via atomic write
@@ -344,7 +350,34 @@ def _tail_log_file(log_path: str, max_lines: int = 120) -> str:
         return f"⚠️ [WRN] ไม่สามารถอ่านไฟล์ Log ได้: {e}"
 
 
+def _ack_cmd(tag: str, message: str) -> str:
+    """
+    ขานรับสถานะและการประสานงานออกหน้าต่าง CMD ทันที (Flush เรียลไทม์ ไม่มีเงียบกริบ)
+    Immediately emit a timestamped status acknowledgement to CMD with stdout flush.
+
+    Args:
+        tag (str): หมวดการทำงาน เช่น RENDER, BATCH, TRAIN, MODEL (Action tag).
+        message (str): ข้อความสถานะที่ต้องการแจ้ง (Status message).
+    Returns:
+        str: ข้อความที่จัดรูปแบบแล้ว (Formatted status line).
+    """
+    from datetime import datetime as _dt
+
+    ts = _dt.now().strftime("%H:%M:%S")
+    line = f"[{ts}] [CMD-{tag.upper()}] {message}"
+    try:
+        print(line, flush=True)
+    except Exception:
+        try:
+            sys.stdout.write(line + "\n")
+            sys.stdout.flush()
+        except Exception:
+            pass
+    return line
+
+
 def clear_vram():
+    _ack_cmd("VRAM", "รับคำสั่งคืนหน่วยความจำ VRAM และ RAM — กำลังดำเนินการ...")
     try:
         if hasattr(vc, "_release_loaded_model"):
             vc._release_loaded_model(release_hubert=True)
@@ -359,8 +392,10 @@ def clear_vram():
             torch.cuda.synchronize()
             if hasattr(torch.cuda, "ipc_collect"):
                 torch.cuda.ipc_collect()
+        _ack_cmd("VRAM", "✅ คืนค่า VRAM และ RAM เรียบร้อยแล้ว")
         return gr.update(value="✅ คืนค่า VRAM และ RAM เรียบร้อยแล้ว", visible=True)
     except Exception as e:
+        _ack_cmd("VRAM", f"⚠️ คืนค่า VRAM ไม่สมบูรณ์: {e}")
         return gr.update(value=f"⚠️ คืนค่า VRAM ไม่สมบูรณ์: {e}", visible=True)
 
 
@@ -378,7 +413,7 @@ def vc_single_safe(
     rms_mix_rate,
     protect,
 ):
-    """ห่อหุ้ม vc.vc_single เพื่อล้างเครื่องหมายคำพูดออกจากพาธ บันทึกเซสชัน และคืน VRAM อัตโนมัติ"""
+    """ห่อหุ้ม vc.vc_single พร้อมขานรับทันทีทั้งบนหน้าเว็บและ CMD บันทึกเซสชัน และคืน VRAM อัตโนมัติ"""
     clean_audio = _sanitize_path(input_audio_path)
     clean_idx1 = _sanitize_path(file_index)
     clean_idx2 = _sanitize_path(file_index2) if isinstance(file_index2, str) else file_index2
@@ -396,22 +431,37 @@ def vc_single_safe(
     })
 
     if not clean_audio:
-        return PoliteLogger.input_error("missing_input", "ไฟล์เสียงต้นฉบับ"), None
+        msg = PoliteLogger.input_error("missing_input", "ไฟล์เสียงต้นฉบับ")
+        _ack_cmd("RENDER", "❌ ไม่ได้ระบุไฟล์เสียงต้นฉบับ")
+        yield msg, None
+        return
     if not os.path.isfile(clean_audio):
-        return (
-            PoliteLogger.input_error(
-                "invalid_input_reason", reason=f"ไม่พบไฟล์ที่ {clean_audio}"
-            ),
-            None,
+        msg = PoliteLogger.input_error(
+            "invalid_input_reason", reason=f"ไม่พบไฟล์ที่ {clean_audio}"
         )
+        _ack_cmd("RENDER", f"❌ ไม่พบไฟล์เสียงต้นฉบับ: {clean_audio}")
+        yield msg, None
+        return
     if clean_idx1 and not os.path.isfile(clean_idx1):
-        return PoliteLogger.input_error("invalid_index"), None
+        msg = PoliteLogger.input_error("invalid_index")
+        _ack_cmd("RENDER", f"❌ ไม่พบไฟล์ดัชนี: {clean_idx1}")
+        yield msg, None
+        return
     try:
         safe_spk = int(spk_id)
     except (TypeError, ValueError):
         safe_spk = 0
+
+    audio_name = os.path.basename(clean_audio)
+    start_banner = (
+        f"🚀 [START] รับคำสั่งแปลงเสียงไฟล์เดี่ยวแล้ว: {audio_name}\n"
+        f"⏳ [RENDER] กำลังประมวลผล (Pitch={vc_transform} | F0={f0method} | Index={index_rate} | Protect={protect})..."
+    )
+    _ack_cmd("RENDER", f"🚀 รับคำสั่งแปลงเสียงไฟล์เดี่ยว: {audio_name} | F0={f0method} | Pitch={vc_transform}")
+    yield start_banner, None
+
     try:
-        return vc.vc_single(
+        res_info, res_audio = vc.vc_single(
             safe_spk,
             clean_audio,
             vc_transform,
@@ -425,6 +475,15 @@ def vc_single_safe(
             rms_mix_rate,
             protect,
         )
+        if res_audio is None:
+            _ack_cmd("RENDER", f"❌ แปลงเสียงไม่สำเร็จ ({audio_name}): {str(res_info).splitlines()[0] if res_info else 'No audio returned'}")
+        else:
+            _ack_cmd("RENDER", f"✅ แปลงเสียงไฟล์เดี่ยวเสร็จสมบูรณ์: {audio_name}")
+        yield res_info, res_audio
+    except Exception as e:
+        err_msg = f"❌ [ERR] เกิดข้อผิดพลาดระหว่างแปลงเสียงไฟล์เดี่ยว: {e}\n{traceback.format_exc()}"
+        _ack_cmd("RENDER", f"❌ เกิดข้อผิดพลาด ({audio_name}): {e}")
+        yield err_msg, None
     finally:
         gc.collect()
         if torch.cuda.is_available():
@@ -432,12 +491,14 @@ def vc_single_safe(
 
 
 def uvr_safe(model_name, inp_root, save_root_vocal, paths, save_root_ins, agg, format0):
-    """ห่อหุ้ม uvr เพื่อล้างเครื่องหมายคำพูดออกจากพาธโฟลเดอร์ บันทึกเซสชัน และคืน VRAM หลังแยกเสียง"""
+    """ห่อหุ้ม uvr พร้อมขานรับทันทีทั้งบนหน้าเว็บและ CMD บันทึกเซสชัน และคืน VRAM หลังแยกเสียง"""
     clean_inp = _sanitize_path(inp_root)
     if not model_name:
+        _ack_cmd("UVR5", "❌ ยังไม่ได้เลือกโมเดล UVR5")
         yield "❌ [ERR] กรุณาเลือกโมเดล UVR5 ก่อนเริ่มการแยกเสียง"
         return
     if not clean_inp and not paths:
+        _ack_cmd("UVR5", "❌ ยังไม่ได้ระบุโฟลเดอร์หรือไฟล์เสียงต้นฉบับ")
         yield "❌ [ERR] กรุณาระบุโฟลเดอร์เสียงต้นฉบับ หรืออัปโหลดไฟล์เสียง"
         return
     clean_vocal = _sanitize_path(save_root_vocal) or "opt"
@@ -448,8 +509,15 @@ def uvr_safe(model_name, inp_root, save_root_vocal, paths, save_root_ins, agg, f
         "opt_ins_root": clean_ins,
         "format0": format0,
     })
+    _ack_cmd("UVR5", f"🚀 รับคำสั่งแยกเสียง UVR5 | โมเดล={model_name} | รูปแบบ={format0}")
+    yield f"🚀 [UVR5] รับคำสั่งแยกเสียงแล้ว (โมเดล: {model_name}) — กำลังโหลดโมเดลและเริ่มแยกเสียง..."
     try:
-        yield from uvr(model_name, clean_inp, clean_vocal, paths, clean_ins, agg, format0)
+        for step_msg in uvr(model_name, clean_inp, clean_vocal, paths, clean_ins, agg, format0):
+            yield step_msg
+        _ack_cmd("UVR5", f"✅ แยกเสียง UVR5 เสร็จสมบูรณ์ (โมเดล={model_name})")
+    except Exception as e:
+        _ack_cmd("UVR5", f"❌ แยกเสียง UVR5 ล้มเหลว: {e}")
+        yield f"❌ [ERR] แยกเสียง UVR5 ล้มเหลว: {e}"
     finally:
         gc.collect()
         if torch.cuda.is_available():
@@ -530,6 +598,8 @@ def batch_render_tracker(
         return
 
     try:
+        _ack_cmd("BATCH", f"🚀 รับคำสั่งเรนเดอร์แบบชุด | โมเดล={model_name} | F0={f0method} | รูปแบบ={format1}")
+        yield f"🚀 [START] รับคำสั่งเรนเดอร์แบบชุดแล้ว (โมเดล: {model_name}) — กำลังตรวจสอบและเตรียมเอนจิน..."
         try:
             safe_spk_id = int(spk_id) if spk_id else 0
         except (TypeError, ValueError):
@@ -537,8 +607,11 @@ def batch_render_tracker(
         if clean_opt_input:
             os.makedirs(clean_opt_input, exist_ok=True)
         if getattr(vc, "net_g", None) is None or getattr(vc, "pipeline", None) is None:
+            _ack_cmd("BATCH", f"⏳ กำลังโหลดโมเดลเสียงเป้าหมาย: {model_name}")
+            yield f"⏳ [MODEL] กำลังโหลดโมเดลเสียงเป้าหมาย '{model_name}' เข้าหน่วยความจำ..."
             vc.get_vc(model_name)
         if getattr(vc, "net_g", None) is None or getattr(vc, "pipeline", None) is None:
+            _ack_cmd("BATCH", f"❌ โหลดโมเดลเสียงเป้าหมายไม่สำเร็จ: {model_name}")
             yield f"❌ [ERR] โหลดโมเดลเสียงเป้าหมายไม่สำเร็จ: {model_name}"
             return
 
@@ -567,6 +640,7 @@ def batch_render_tracker(
             for ln in new_lines:
                 if "->" in ln:
                     file_counter += 1
+                    _ack_cmd("BATCH", f"🎙️ [{file_counter}] {ln.strip()}")
                     log_history.appendleft(f"🎙️ [{file_counter}] {ln.strip()}")
                 else:
                     log_history.appendleft(ln.strip())
@@ -574,10 +648,12 @@ def batch_render_tracker(
             yield "🟢 สถานะการเรนเดอร์แบบชุด (RVC Batch Render Tracker):\n" + "=" * 56 + "\n" + "\n".join(log_history)
 
         _normalize_rendered_filenames(clean_opt_input)
+        _ack_cmd("BATCH", f"🎉 เรนเดอร์แบบชุดเสร็จสิ้นทั้งหมด {file_counter} ไฟล์ -> {clean_opt_input}")
         log_history.appendleft(f"\n🎉 [INF] เรนเดอร์เสร็จสิ้นทั้งหมด {file_counter} ไฟล์")
         yield "🟢 สถานะการเรนเดอร์แบบชุด (RVC Batch Render Tracker):\n" + "=" * 56 + "\n" + "\n".join(log_history)
 
     except Exception as e:
+        _ack_cmd("BATCH", f"❌ เกิดข้อผิดพลาดระหว่างเรนเดอร์แบบชุด: {e}")
         yield f"❌ [ERR] เกิดข้อผิดพลาดระหว่างการเรนเดอร์: {e}\n{traceback.format_exc()}"
     finally:
         _batch_render_lock.release()
@@ -665,6 +741,7 @@ def start_batch_render_background(
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
 
+    _ack_cmd("BG-BATCH", f"🛡️ ส่งงานเรนเดอร์พื้นหลังเข้าคิวแล้ว | โมเดล={model_name} | ต้นทาง={clean_dir_input}")
     return job_mgr.start_job(
         job_key="batch_render",
         title=f"RVC Batch Render ({model_name})",
@@ -673,6 +750,7 @@ def start_batch_render_background(
 
 
 def safe_cancel_process():
+    _ack_cmd("CANCEL", "🛑 รับคำสั่งยกเลิกงานทั้งหมด — กำลังหยุดโปรเซสและคืนหน่วยความจำ...")
     subproc_mgr.terminate_all()
     job_mgr.cancel_job("batch_render")
     job_mgr.cancel_job("openutau_vb")
@@ -681,10 +759,13 @@ def safe_cancel_process():
     gc.collect()
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
+    _ack_cmd("CANCEL", "✅ ยกเลิกคำสั่งและหยุดโปรเซสเรียบร้อยแล้ว")
     return PoliteLogger.queue_status("cancelled")
 
 
 def _on_select_model(sid, p0, p1):
+    if sid:
+        _ack_cmd("MODEL", f"⏳ รับคำสั่งเลือกโมเดล '{sid}' — กำลังโหลดเข้าหน่วยความจำ...")
     res = vc.get_vc(sid, p0, p1)
     ver = getattr(vc, "version", "v2") or "v2"
     idx_val = (
@@ -696,20 +777,26 @@ def _on_select_model(sid, p0, p1):
         PoliteLogger.model_status_banner(
             sid, version=ver, index_path=idx_val, status="พร้อมใช้งาน", to_cmd=True
         )
+    elif sid:
+        _ack_cmd("MODEL", f"❌ โหลดโมเดล '{sid}' ไม่สำเร็จ กรุณาตรวจสอบไฟล์ .pth")
     return res
 
 
 def change_choices():
     current_names, current_indexes, _ = scan_rvc_assets()
+    _ack_cmd("REFRESH", f"🔄 รีเฟรชรายการแล้ว: พบโมเดล {len(current_names)} ไฟล์ | ดัชนี {len(current_indexes)} ไฟล์ (assets/indices)")
     idx_upd = gr.update(choices=current_indexes)
     return gr.update(choices=current_names), idx_upd, idx_upd
 
 
 def export_onnx(ModelPath, ExportedPath):
+    """ส่งออกโมเดล .pth เป็น .onnx พร้อมขานรับทันทีทั้งหน้าเว็บและ CMD"""
     try:
         clean_path = _sanitize_path(ModelPath)
         if not clean_path or not os.path.exists(clean_path):
-            return "❌ [ERR] ไม่พบไฟล์โมเดล .pth กรุณาตรวจสอบเส้นทาง"
+            _ack_cmd("ONNX", f"❌ ไม่พบไฟล์โมเดล .pth: {clean_path}")
+            yield "❌ [ERR] ไม่พบไฟล์โมเดล .pth กรุณาตรวจสอบเส้นทาง"
+            return
         from infer.modules.onnx.export import export_onnx as eo
 
         out_path = _sanitize_path(ExportedPath) if ExportedPath else clean_path.replace(".pth", ".onnx")
@@ -719,11 +806,15 @@ def export_onnx(ModelPath, ExportedPath):
         elif not out_path.lower().endswith(".onnx"):
             out_path += ".onnx"
 
+        _ack_cmd("ONNX", f"🚀 รับคำสั่งส่งออก ONNX: {os.path.basename(clean_path)} -> {out_path}")
+        yield f"🚀 [ONNX] กำลังส่งออกโมเดล '{os.path.basename(clean_path)}' เป็น ONNX..."
         os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
         eo(clean_path, out_path)
-        return f"✅ ส่งออกไฟล์สำเร็จ: {out_path}"
+        _ack_cmd("ONNX", f"✅ ส่งออก ONNX สำเร็จ: {out_path}")
+        yield f"✅ ส่งออกไฟล์สำเร็จ: {out_path}"
     except Exception as e:
-        return f"❌ ส่งออกไม่สำเร็จ: {e}"
+        _ack_cmd("ONNX", f"❌ ส่งออก ONNX ไม่สำเร็จ: {e}")
+        yield f"❌ ส่งออกไม่สำเร็จ: {e}"
 
 
 # 3. RVC Training & Index Helpers / ฟังก์ชันฝึกสอนโมเดลและสร้างดัชนี RVC
@@ -820,8 +911,8 @@ def _clean_stem(filename: str) -> str:
     return os.path.splitext(base)[0]
 
 
-def _run_logged_subprocess(cmd, log_path: str, cwd: str = None):
-    """เปิดโปรเซสย่อยแบบ unbuffered พร้อมส่งต่อ stdout/stderr ลงไฟล์ Log ทันทีป้องกันหน้าจอนิ่งเงียบ"""
+def _run_logged_subprocess(cmd, log_path: str, cwd: str = None, echo_to_cmd: bool = True, cmd_tag: str = "TRAIN"):
+    """เปิดโปรเซสย่อยแบบ unbuffered พร้อมส่งต่อ stdout/stderr ลงไฟล์ Log และสะท้อนออก CMD ทันที"""
     run_cmd = list(cmd)
     if run_cmd and run_cmd[0] == PYTHON_EXE and "-u" not in run_cmd[1:3]:
         run_cmd.insert(1, "-u")
@@ -851,6 +942,10 @@ def _run_logged_subprocess(cmd, log_path: str, cwd: str = None):
                 for line in p.stdout:
                     lf.write(line)
                     lf.flush()
+                    if echo_to_cmd:
+                        clean_ln = line.rstrip("\r\n")
+                        if clean_ln.strip():
+                            _ack_cmd(cmd_tag, clean_ln)
         except OSError:
             pass
         finally:
@@ -887,10 +982,14 @@ def preprocess_dataset(trainset_dir, exp_dir, sr, n_p):
         "np7": n_p,
     })
     if not clean_trainset or not os.path.exists(clean_trainset):
-        yield f"❌ [ERR] ไม่พบโฟลเดอร์ชุดข้อมูลต้นฉบับ: {trainset_dir}"
+        msg = f"❌ [ERR] ไม่พบโฟลเดอร์ชุดข้อมูลต้นฉบับ: {trainset_dir}"
+        PoliteLogger.train_event("ERROR", msg, context="TrainPreprocess")
+        yield msg
         return
     if not exp_dir or not exp_dir.strip():
-        yield "❌ [ERR] กรุณาระบุชื่อการทดลอง (Experiment Name) ก่อนดำเนินการ"
+        msg = "❌ [ERR] กรุณาระบุชื่อการทดลอง (Experiment Name) ก่อนดำเนินการ"
+        PoliteLogger.train_event("ERROR", msg, context="TrainPreprocess")
+        yield msg
         return
 
     sr_val = sr_dict.get(sr, 40000)
@@ -898,6 +997,7 @@ def preprocess_dataset(trainset_dir, exp_dir, sr, n_p):
     os.makedirs(exp_path, exist_ok=True)
     log_path = os.path.join(exp_path, "preprocess.log")
 
+    yield f"🚀 [START] รับคำสั่งเตรียมชุดข้อมูล '{exp_dir.strip()}' (SR={sr} | Threads={n_p}) — กำลังตรวจสอบไฟล์ต้นฉบับ..."
     skipped_count = clean_dataset_folder(clean_trainset)
     with open(log_path, "w", encoding="utf-8") as f:
         if skipped_count > 0:
@@ -919,7 +1019,7 @@ def preprocess_dataset(trainset_dir, exp_dir, sr, n_p):
         f"{per:.1f}",
     ]
     PoliteLogger.train_event("TRAIN_START", f"เริ่มเตรียมข้อมูลและคลีนเสียงสตูดิโอ (Preprocess): โปรเจกต์ {exp_dir} | SR={sr} | Threads={n_p}", f"CMD: {cmd}", context="TrainPreprocess")
-    p = _run_logged_subprocess(cmd, log_path, cwd=now_dir)
+    p = _run_logged_subprocess(cmd, log_path, cwd=now_dir, echo_to_cmd=True, cmd_tag="PREPROCESS")
     done = [False]
     threading.Thread(target=if_done, args=(done, p), daemon=True).start()
     while not done[0]:
@@ -927,7 +1027,11 @@ def preprocess_dataset(trainset_dir, exp_dir, sr, n_p):
         sleep(1)
     final_log = _tail_log_file(log_path)
     if p.returncode not in (0, None):
-        final_log += f"\n❌ [ERR] กระบวนการย่อยสิ้นสุดด้วยรหัสข้อผิดพลาด (Preprocess Exit Code: {p.returncode})"
+        err_msg = f"❌ [ERR] กระบวนการย่อยสิ้นสุดด้วยรหัสข้อผิดพลาด (Preprocess Exit Code: {p.returncode})"
+        PoliteLogger.train_event("ERROR", err_msg, context="TrainPreprocess")
+        final_log += "\n" + err_msg
+    else:
+        PoliteLogger.train_event("TRAIN_DONE", f"เตรียมชุดข้อมูลเสียง '{exp_dir.strip()}' เสร็จสมบูรณ์", context="TrainPreprocess")
     yield final_log
 
 
@@ -940,7 +1044,9 @@ def extract_f0_feature(gpus, n_p, f0method, if_f0, exp_dir, version19, gpus_rmvp
         "version19": version19,
     })
     if not exp_dir or not exp_dir.strip():
-        yield "❌ [ERR] กรุณาระบุชื่อการทดลอง (Experiment Name) ก่อนสกัดคุณลักษณะ"
+        msg = "❌ [ERR] กรุณาระบุชื่อการทดลอง (Experiment Name) ก่อนสกัดคุณลักษณะ"
+        PoliteLogger.train_event("ERROR", msg, context="TrainExtractF0")
+        yield msg
         return
 
     gpu_list = [g.strip() for g in str(gpus or "").split("-") if g.strip()] or ["0"]
@@ -948,7 +1054,8 @@ def extract_f0_feature(gpus, n_p, f0method, if_f0, exp_dir, version19, gpus_rmvp
     os.makedirs(exp_path, exist_ok=True)
     log_path = os.path.join(exp_path, "extract_f0_feature.log")
     with open(log_path, "w", encoding="utf-8") as f:
-        f.write("")
+        f.write(f"🚀 [START] รับคำสั่งสกัด F0 ({f0method}) & HuBERT ({version19}) สำหรับ '{exp_dir.strip()}'\n")
+    yield f"🚀 [START] รับคำสั่งสกัดระดับเสียง ({f0method}) และคุณลักษณะเสียง ({version19}) แล้ว — กำลังเริ่มทำงาน..."
 
     f0_procs = []
     if if_f0:
@@ -961,7 +1068,7 @@ def extract_f0_feature(gpus, n_p, f0method, if_f0, exp_dir, version19, gpus_rmvp
                 str(f0method),
             ]
             PoliteLogger.train_event("TRAIN_STAGE", f"เริ่มสกัดระดับเสียง Pitch ({f0method}) สำหรับโปรเจกต์ {exp_dir}", f"CMD: {cmd}", context="TrainExtractF0")
-            p = _run_logged_subprocess(cmd, log_path, cwd=now_dir)
+            p = _run_logged_subprocess(cmd, log_path, cwd=now_dir, echo_to_cmd=True, cmd_tag="F0")
             f0_procs = [p]
             done = [False]
             threading.Thread(target=if_done, args=(done, p), daemon=True).start()
@@ -981,7 +1088,7 @@ def extract_f0_feature(gpus, n_p, f0method, if_f0, exp_dir, version19, gpus_rmvp
                         str(config.is_half),
                     ]
                     PoliteLogger.train_event("TRAIN_STAGE", f"เริ่มสกัดระดับเสียง RMVPE (GPU) สำหรับ {exp_dir}", f"CMD: {cmd}", context="TrainExtractF0")
-                    ps.append(_run_logged_subprocess(cmd, log_path, cwd=now_dir))
+                    ps.append(_run_logged_subprocess(cmd, log_path, cwd=now_dir, echo_to_cmd=True, cmd_tag="F0"))
                 f0_procs = ps
                 done = [False]
                 threading.Thread(target=if_done_multi, args=(done, ps), daemon=True).start()
@@ -992,7 +1099,7 @@ def extract_f0_feature(gpus, n_p, f0method, if_f0, exp_dir, version19, gpus_rmvp
                     exp_path,
                 ]
                 PoliteLogger.train_event("TRAIN_STAGE", f"เริ่มสกัดระดับเสียง RMVPE (DirectML) สำหรับ {exp_dir}", f"CMD: {cmd}", context="TrainExtractF0")
-                p = _run_logged_subprocess(cmd, log_path, cwd=now_dir)
+                p = _run_logged_subprocess(cmd, log_path, cwd=now_dir, echo_to_cmd=True, cmd_tag="F0")
                 f0_procs = [p]
                 done = [False]
                 threading.Thread(target=if_done, args=(done, p), daemon=True).start()
@@ -1003,8 +1110,11 @@ def extract_f0_feature(gpus, n_p, f0method, if_f0, exp_dir, version19, gpus_rmvp
         f0_log = _tail_log_file(log_path)
         bad_f0 = [proc.returncode for proc in f0_procs if proc.returncode not in (0, None)]
         if bad_f0:
-            yield f0_log + f"\n❌ [ERR] กระบวนการสกัด F0 สิ้นสุดด้วยรหัสข้อผิดพลาด (Exit Code: {bad_f0})"
+            err_f0 = f"❌ [ERR] กระบวนการสกัด F0 สิ้นสุดด้วยรหัสข้อผิดพลาด (Exit Code: {bad_f0})"
+            PoliteLogger.train_event("ERROR", err_f0, context="TrainExtractF0")
+            yield f0_log + "\n" + err_f0
             return
+        PoliteLogger.train_event("TRAIN_STAGE", f"สกัดระดับเสียง F0 สำหรับ '{exp_dir.strip()}' เสร็จสมบูรณ์ — กำลังเข้าสู่ขั้นตอนสกัด HuBERT ({version19})", context="TrainExtractF0")
         yield f0_log
 
     leng = len(gpu_list)
@@ -1021,7 +1131,7 @@ def extract_f0_feature(gpus, n_p, f0method, if_f0, exp_dir, version19, gpus_rmvp
             str(version19),
         ]
         PoliteLogger.train_event("TRAIN_STAGE", f"เริ่มสกัดคุณลักษณะเสียง HuBERT ({version19}) สำหรับโปรเจกต์ {exp_dir}", f"CMD: {cmd}", context="TrainExtractFeature")
-        ps.append(_run_logged_subprocess(cmd, log_path, cwd=now_dir))
+        ps.append(_run_logged_subprocess(cmd, log_path, cwd=now_dir, echo_to_cmd=True, cmd_tag="FEATURE"))
 
     done = [False]
     threading.Thread(target=if_done_multi, args=(done, ps), daemon=True).start()
@@ -1032,7 +1142,11 @@ def extract_f0_feature(gpus, n_p, f0method, if_f0, exp_dir, version19, gpus_rmvp
     feat_log = _tail_log_file(log_path)
     bad_feat = [proc.returncode for proc in ps if proc.returncode not in (0, None)]
     if bad_feat:
-        feat_log += f"\n❌ [ERR] กระบวนการสกัด Feature สิ้นสุดด้วยรหัสข้อผิดพลาด (Exit Code: {bad_feat})"
+        err_feat = f"❌ [ERR] กระบวนการสกัด Feature สิ้นสุดด้วยรหัสข้อผิดพลาด (Exit Code: {bad_feat})"
+        PoliteLogger.train_event("ERROR", err_feat, context="TrainExtractFeature")
+        feat_log += "\n" + err_feat
+    else:
+        PoliteLogger.train_event("TRAIN_DONE", f"สกัด F0 และ HuBERT ({version19}) สำหรับ '{exp_dir.strip()}' เสร็จสมบูรณ์", context="TrainExtractFeature")
     yield feat_log
 
 
@@ -1186,7 +1300,7 @@ def click_train(
         f.write(init_banner + "\n")
     yield init_banner
 
-    p = _run_logged_subprocess(cmd, log_file, cwd=now_dir)
+    p = _run_logged_subprocess(cmd, log_file, cwd=now_dir, echo_to_cmd=True, cmd_tag="TRAIN")
     done = [False]
     threading.Thread(target=if_done, args=(done, p), daemon=True).start()
 
@@ -1215,20 +1329,28 @@ def click_train(
         yield (final_log + "\n\n" + done_msg) if final_log else done_msg
 
 def train_index(exp_dir1, version19):
-    """สร้างไฟล์ดัชนีคุณลักษณะ (.index) สำหรับโมเดล RVC"""
+    """สร้างไฟล์ดัชนีคุณลักษณะ (.index) สำหรับโมเดล RVC พร้อมขานรับทันทีทั้งหน้าเว็บและ CMD"""
     if not exp_dir1 or not exp_dir1.strip():
-        yield "❌ [ERR] กรุณาระบุชื่อการทดลอง (Experiment Name) ก่อนสร้างดัชนี"
+        msg = "❌ [ERR] กรุณาระบุชื่อการทดลอง (Experiment Name) ก่อนสร้างดัชนี"
+        PoliteLogger.train_event("ERROR", msg, context="TrainIndex")
+        yield msg
         return
     exp_name = exp_dir1.strip()
+    PoliteLogger.train_event("TRAIN_START", f"เริ่มสร้างไฟล์ดัชนี FAISS '{exp_name}.index' ({version19}) ลง assets/indices/", context="TrainIndex")
+    yield f"🚀 [START] รับคำสั่งสร้างดัชนี '{exp_name}.index' ({version19}) แล้ว — กำลังโหลดเวกเตอร์คุณลักษณะ..."
     exp_dir = os.path.join(now_dir, "logs", exp_name)
     os.makedirs(exp_dir, exist_ok=True)
     feature_dir = os.path.join(exp_dir, "3_feature256" if version19 == "v1" else "3_feature768")
     if not os.path.exists(feature_dir):
-        yield "❌ [ERR] กรุณาสกัดคุณลักษณะเสียงก่อนสร้างดัชนี (Please extract features first!)"
+        msg = "❌ [ERR] กรุณาสกัดคุณลักษณะเสียงก่อนสร้างดัชนี (Please extract features first!)"
+        PoliteLogger.train_event("ERROR", msg, context="TrainIndex")
+        yield msg
         return
     listdir_res = sorted(f for f in os.listdir(feature_dir) if f.lower().endswith(".npy"))
     if not listdir_res:
-        yield "❌ [ERR] ไม่พบไฟล์คุณลักษณะเสียงในโฟลเดอร์ กรุณาสกัดคุณลักษณะเสียงก่อน!"
+        msg = "❌ [ERR] ไม่พบไฟล์คุณลักษณะเสียงในโฟลเดอร์ กรุณาสกัดคุณลักษณะเสียงก่อน!"
+        PoliteLogger.train_event("ERROR", msg, context="TrainIndex")
+        yield msg
         return
 
     infos, npys = [], []
@@ -1308,7 +1430,9 @@ def train_index(exp_dir1, version19):
 
     del big_npy
     gc.collect()
-    infos.append(f"✅ [INF] สร้างดัชนีเสร็จสมบูรณ์ (AGENTS.md §21): {final_index_path}")
+    done_idx_msg = f"✅ [INF] สร้างดัชนีเสร็จสมบูรณ์ (AGENTS.md §21): {final_index_path}"
+    PoliteLogger.train_event("TRAIN_DONE", done_idx_msg, context="TrainIndex")
+    infos.append(done_idx_msg)
     yield "\n".join(infos)
 
 
@@ -1738,21 +1862,25 @@ with gr.Blocks(title="DELTA RVC Studio (Thai RVC Master v4.8)", css=custom_theme
                                 lambda: (0, "rmvpe", 0.75, 0.40, 3, 0.25, "📋 โหลดเคส 1: เสียงร้องอารมณ์เต็ม (Pitch=0, rmvpe, Index=0.75, Protect=0.40, Filter=3, RMS=0.25)"),
                                 [],
                                 [vc_transform0, f0method0, index_rate1, protect0, filter_radius0, rms_mix_rate0, vc_output1],
+                                queue=False,
                             )
                             btn_rvc_case2.click(
                                 lambda: (12, "rmvpe", 0.72, 0.38, 3, 0.25, "📋 โหลดเคส 2: ชาย -> หญิง (Pitch=+12, rmvpe, Index=0.72, Protect=0.38, Filter=3, RMS=0.25)"),
                                 [],
                                 [vc_transform0, f0method0, index_rate1, protect0, filter_radius0, rms_mix_rate0, vc_output1],
+                                queue=False,
                             )
                             btn_rvc_case3.click(
                                 lambda: (-12, "rmvpe", 0.70, 0.42, 3, 0.30, "📋 โหลดเคส 3: หญิง -> ชาย (Pitch=-12, rmvpe, Index=0.70, Protect=0.42, Filter=3, RMS=0.30)"),
                                 [],
                                 [vc_transform0, f0method0, index_rate1, protect0, filter_radius0, rms_mix_rate0, vc_output1],
+                                queue=False,
                             )
                             btn_rvc_case4.click(
                                 lambda: (0, "rmvpe", 0.60, 0.33, 5, 0.20, "📋 โหลดเคส 4: ต้นฉบับมีลม/นอยส์ (Pitch=0, rmvpe, Index=0.60, Protect=0.33, Filter=5, RMS=0.20)"),
                                 [],
                                 [vc_transform0, f0method0, index_rate1, protect0, filter_radius0, rms_mix_rate0, vc_output1],
+                                queue=False,
                             )
 
                 with gr.TabItem("การประมวลผลแบบชุด (Batch Processing)"):
@@ -1978,6 +2106,7 @@ with gr.Blocks(title="DELTA RVC Studio (Thai RVC Master v4.8)", css=custom_theme
             )
 
             def _ou_scan_action(vb_name, src_dir, rnd_dir, vb_dir):
+                _ack_cmd("OPENUTAU", f"🔎 รับคำสั่งสแกนคลังเสียง OpenUtau '{vb_name}'...")
                 session_mgr.save_fields({
                     "ou_vb_name": vb_name,
                     "ou_source_dir": src_dir,
@@ -1985,9 +2114,11 @@ with gr.Blocks(title="DELTA RVC Studio (Thai RVC Master v4.8)", css=custom_theme
                     "ou_vb_out_dir": vb_dir,
                 })
                 info = scan_voicebank_source(resolve_vb_source_dir(now_dir, src_dir))
+                _ack_cmd("OPENUTAU", f"✅ สแกนคลังเสียง OpenUtau เสร็จสิ้น ({vb_name})")
                 return info["summary"]
 
             def _ou_start_action(vb_name, src_dir, rnd_dir, vb_dir):
+                _ack_cmd("OPENUTAU", f"🚀 รับคำสั่งจัดเตรียมคลังเสียง OpenUtau '{vb_name}' (Background Mode)...")
                 session_mgr.save_fields({
                     "ou_vb_name": vb_name,
                     "ou_source_dir": src_dir,
@@ -2011,11 +2142,13 @@ with gr.Blocks(title="DELTA RVC Studio (Thai RVC Master v4.8)", css=custom_theme
                 _ou_scan_action,
                 [ou_vb_name, ou_source_dir, ou_render_dir, ou_vb_out_dir],
                 [ou_status_box],
+                queue=False,
             )
             ou_start_btn.click(
                 _ou_start_action,
                 [ou_vb_name, ou_source_dir, ou_render_dir, ou_vb_out_dir],
                 [ou_status_box],
+                queue=False,
             )
             ou_refresh_btn.click(
                 lambda: job_mgr.get_status_text("openutau_vb"),
@@ -2301,16 +2434,19 @@ with gr.Blocks(title="DELTA RVC Studio (Thai RVC Master v4.8)", css=custom_theme
                         lambda: ("KochujangAI_v3", "40k", True, "v2", 40, 200, 6, "📋 โหลดเคส A (มาตรฐาน 40k/v2/Batch=6/200 รอบ) เรียบร้อยครับ"),
                         [],
                         [exp_dir1, sr2, if_f0_3, version19, save_epoch10, total_epoch11, batch_size12, info3],
+                        queue=False,
                     )
                     btn_tr_case_cpu.click(
                         lambda: ("Andromeda_CPU", "40k", True, "v2", 25, 150, 2, "📋 โหลดเคส B (CPU/DirectML ประหยัดแรม 40k/v2/Batch=2/150 รอบ) เรียบร้อยครับ"),
                         [],
                         [exp_dir1, sr2, if_f0_3, version19, save_epoch10, total_epoch11, batch_size12, info3],
+                        queue=False,
                     )
                     btn_tr_case_hq.click(
                         lambda: ("DeltaVocal_48k", "48k", True, "v2", 50, 300, 8, "📋 โหลดเคส C (สตูดิโอ 48k/v2/Batch=8/300 รอบ) เรียบร้อยครับ"),
                         [],
                         [exp_dir1, sr2, if_f0_3, version19, save_epoch10, total_epoch11, batch_size12, info3],
+                        queue=False,
                     )
 
         with gr.TabItem("การจัดการจุดตรวจสอบ RVC (CKPT Processing)"):
@@ -2468,27 +2604,33 @@ with gr.Blocks(title="DELTA RVC Studio (Thai RVC Master v4.8)", css=custom_theme
                 queued_app = app.queue()
 
     target_port = _find_available_port(int(getattr(config, "listen_port", 9378) or 9378))
-    logger.info(f"[INF] Launching RVC WebUI v4.8 on port {target_port}...")
+    preferred_host = os.getenv("RVC_SERVER_NAME", "127.0.0.1")
+    logger.info(f"[INF] Launching Thai RVC WebUI v5.8 on http://{preferred_host}:{target_port} ...")
+    _ack_cmd("READY", "=" * 68)
+    _ack_cmd("READY", f"🚀 Thai RVC WebUI v5.8 (Standalone | AGENTS.md §21) พร้อมใช้งานแล้ว!")
+    _ack_cmd("READY", f"🌐 เปิดหน้าเว็บได้ที่: http://{preferred_host}:{target_port}")
+    _ack_cmd("READY", f"📂 โฟลเดอร์ดัชนี (§21): {index_root} | โมเดล: {len(names)} ไฟล์ | ดัชนี: {len(index_paths)} ไฟล์")
+    _ack_cmd("READY", "=" * 68)
 
     if config.iscolab:
         queued_app.launch(share=True)
     else:
-        preferred_host = os.getenv("RVC_SERVER_NAME", "127.0.0.1")
         try:
             queued_app.launch(
                 server_name=preferred_host,
                 inbrowser=not config.noautoopen,
                 server_port=target_port,
-                quiet=True,
+                quiet=False,
             )
         except ValueError as e:
             if "localhost is not accessible" in str(e) and preferred_host != "127.0.0.1":
                 logger.warning(f"[WRN] {preferred_host} localhost check failed, retrying launch with 127.0.0.1...")
+                _ack_cmd("READY", f"🔄 สลับไปเปิดที่ http://127.0.0.1:{target_port}")
                 queued_app.launch(
                     server_name="127.0.0.1",
                     inbrowser=not config.noautoopen,
                     server_port=target_port,
-                    quiet=True,
+                    quiet=False,
                 )
             else:
                 raise e

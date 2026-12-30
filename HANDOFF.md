@@ -102,3 +102,12 @@
 - **จุดที่ผู้รับช่วงต่อต้องระวัง:** ห้ามแตะ `runtime/` และห้าม `import Program` จากสคริปต์เสริมในโหมด Standalone
 - **บันทึกอ้างอิง:** `history/30-12-2026_19-39.น.md`
 
+## สถานะส่งต่องาน — 30-12-2026 เวลา 19:52 น.
+- **งานที่เสร็จในรอบนี้:**
+  - อัปเกรดระบบขานรับสถานะและการประสานงานทันที (Zero-Silence Instant Response) โดยไม่แตะตรรกะการเทรน/DSP เดิม:
+    - `Program.py` (`v5.6 -> v5.8`): เพิ่ม `_ack_cmd()`, สะท้อน stdout/stderr ของทุก subprocess (`PREPROCESS`, `F0`, `FEATURE`, `TRAIN`) ออก CMD สดๆ ใน `_run_logged_subprocess()`, เปลี่ยน `vc_single_safe()` และ `export_onnx()` เป็น generator `yield` ขานรับทันที, เพิ่ม `yield` + CMD echo ใน `batch_render_tracker()`, `start_batch_render_background()`, `uvr_safe()`, `preprocess_dataset()`, `extract_f0_feature()`, `train_index()`, `_on_select_model()`, `clear_vram()`, `safe_cancel_process()`, `change_choices()`, OpenUtau buttons, เพิ่ม `queue=False` ให้ปุ่มเบาๆ และเปิดแบนเนอร์ URL ตอน launch (`quiet=False`)
+    - `infer/modules/session_manager.py` (`v1.3 -> v1.5`): เพิ่ม Live CMD Echo พร้อม `flush=True` ใน `BackgroundJobManager` (`start_job`, `_append_log`, `cancel_job`)
+- **สถานะระบบ:** พร้อมใช้งานเต็มรูปแบบ (0 Critical, 0 Bugs, 0 Warnings, ขานรับทันทีทั้งหน้าเว็บและ CMD)
+- **งานค้างหรือเรื่องที่ต้องตัดสินใจ:** ไม่มีรายการคงค้าง
+- **บันทึกอ้างอิง:** `history/30-12-2026_19-52.น.md`
+

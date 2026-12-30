@@ -126,7 +126,8 @@ Thai_RVC_WebUI/                         # [Active Sync] Google Drive > My Comput
 
 | พาธในโปรเจกต์ | เวอร์ชัน | หน้าที่หลัก | สถานะ |
 |---|---:|---|---|
-| `Program.py` | v5.6 | WebUI หลักโหมด Standalone (พอร์ต 9378 — รักษาตรรกะเทรน/เรนเดอร์เดิม + สอดคล้อง `AGENTS.md §21`) | Updated & Verified |
+| `Program.py` | v5.8 | WebUI หลักโหมด Standalone (พอร์ต 9378 — รักษาตรรกะเทรนเดิม + `§21` + ขานรับทันที Zero-Silence) | Updated & Verified |
+| `infer/modules/session_manager.py` | v1.5 | Session Auto-Save & BackgroundJobManager พร้อม Live CMD Echo ทุกขั้นตอน | Updated & Verified |
 | `Start-The-Program.bat` | v3.1 | ตัวเปิด `Program.py` ผ่าน `runtime\python.exe` (ASCII 100%, No BOM) | Preserved & Verified |
 | `infer/modules/vc/utils.py` | v2.1 | โหลด HuBERT & ค้นหาดัชนี `.index` เฉพาะใน `assets/indices/` (`AGENTS.md §21`) | Updated & Verified |
 | `utils.py` | v3.6 | `PoliteLogger`, Hardware Guard & ค้นหาดัชนี `.index` เฉพาะใน `assets/indices/` (`§21`) | Updated & Verified |

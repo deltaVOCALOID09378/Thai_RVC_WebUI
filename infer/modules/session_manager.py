@@ -3,11 +3,11 @@
 # File: session_manager.py
 # Path: infer\modules\session_manager.py
 # Description: Persistent Session Auto-Save/Restore & Background Job Manager
-# Version: 1.3
-# Made And Checked By DELTA SYNTH & Gemini AI
+# Version: 1.5
+# Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
 # Original by Patiphat Wongyai (Delta) & RVC Project
 # ==============================================================================
-# Date: 29/12/2569 BE (29 December 2026 CE)
+# Date: 30/12/2569 BE (30 December 2026 CE)
 # Changes:
 #   - v1.0: Initial release with atomic JSON session backup in logs/session_backups,
 #           instant previous-session restore, and browser-disconnect resilient job runner.
@@ -17,6 +17,8 @@
 #           cancelled/failed), log_file path in get_status_text(), and clear_finished_jobs().
 #   - v1.3: Auto-heal stale relocated/duplicated project-root input paths on load_latest()
 #           via utils.resolve_relocated_path() and atomic JSON persistence.
+#   - v1.5: Added instant real-time CMD stdout echo with flush in BackgroundJobManager
+#           (start_job, _append_log, cancel_job) so background jobs never run silently.
 
 from __future__ import annotations
 
@@ -176,6 +178,10 @@ class BackgroundJobManager:
                     if len(job["logs"]) > 300:
                         job["logs"] = job["logs"][-300:]
             try:
+                print(f"[CMD-JOB:{job_key}] {line}", flush=True)
+            except Exception:
+                pass
+            try:
                 with open(log_file, "a", encoding="utf-8") as f:
                     f.write(line + "\n")
             except OSError:
@@ -198,6 +204,10 @@ class BackgroundJobManager:
                     job["status"] = "failed"
                     job["finished_at"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
+        try:
+            print(f"[CMD-JOB:{job_key}] 🚀 [JOB START] เริ่มงาน '{title}' ในโหมดพื้นหลังแล้ว", flush=True)
+        except Exception:
+            pass
         thread = threading.Thread(target=_runner, name=f"RVCJob-{job_key}", daemon=False)
         thread.start()
         return f"🚀 เริ่มงาน '{title}' ในโหมดพื้นหลังเรียบร้อยแล้ว (ปิดหน้าเว็บได้ งานยังเดินต่อจนจบ)"
@@ -218,6 +228,10 @@ class BackgroundJobManager:
             ev = self._cancel_flags.get(job_key)
             if ev is not None:
                 ev.set()
+                try:
+                    print(f"[CMD-JOB:{job_key}] 🛑 ส่งคำสั่งยกเลิกงาน '{job_key}' แล้ว", flush=True)
+                except Exception:
+                    pass
                 return f"🛑 ส่งคำสั่งยกเลิกงาน '{job_key}' แล้ว"
         return f"ℹ️ ไม่พบงาน '{job_key}' ที่กำลังทำงานอยู่"
 
