@@ -126,6 +126,7 @@ Thai_RVC_WebUI/                         # [Active Sync] Google Drive > My Comput
 
 | พาธในโปรเจกต์ | เวอร์ชัน | หน้าที่หลัก | สถานะ |
 |---|---:|---|---|
+| `About-Project.md` | v8.0 | แผนแม่บท 12 หัวข้อ รายงานผลการวิจัย และมาตรฐานถาวร STD-01..STD-10 | Updated & Verified |
 | `Program.py` | v5.8 | WebUI หลักโหมด Standalone (พอร์ต 9378 — รักษาตรรกะเทรนเดิม + `§21` + ขานรับทันที Zero-Silence) | Updated & Verified |
 | `infer/modules/session_manager.py` | v1.5 | Session Auto-Save & BackgroundJobManager พร้อม Live CMD Echo ทุกขั้นตอน | Updated & Verified |
 | `Start-The-Program.bat` | v3.1 | ตัวเปิด `Program.py` ผ่าน `runtime\python.exe` (ASCII 100%, No BOM) | Preserved & Verified |

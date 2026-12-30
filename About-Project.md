@@ -1,307 +1,324 @@
 <!-- ============================================================================
+  1. Date        : 30/12/2569 BE (30 December 2026 CE)
+  2. File Name   : About-Project.md
+  3. Version     : v8.0 (+0.2 per update — Master Research & Engineering Reference)
+  4. Target Path : /About-Project.md (E:\Thai_RVC_WebUI\About-Project.md)
+  5. Credit      : Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
+                   Original by Patiphat Wongyai (Delta)
+  6. Purpose     : แผนแม่บทโครงการ รายงานผลการวิจัยทางวิศวกรรม ประวัติการพัฒนาฉบับสมบูรณ์
+                   และมาตรฐานอ้างอิงถาวรสำหรับโปรเจกต์ Thai_RVC_WebUI /
+                   Master project plan, empirical engineering research report,
+                   longitudinal work history, and permanent development standards
+============================================================================ -->
 
-1. Date        : 20/12/2569 BE (20 December 2026 CE)
+# About Project — Thai_RVC_WebUI (DELTA RVC Studio × DiffSinger Unified Voice Engine)
 
-2. File Name   : About-Project.md
+> **Status:** 🟢 Active Production — Verified Standalone Edition (`Program.py` v5.8 | Git `main` @ `638fb56`)  
+> **Standard:** DELTA SYNTH Engineering Protocol (**Preserve → Strengthen → Optimize → Verify**) + `AGENTS.md` (v6.0 + §21)  
+> **Last Updated:** 2026-12-30 (30 ธันวาคม 2569 BE)  
+> **Repository:** `https://github.com/deltaVOCALOID09378/Thai_RVC_WebUI` | **Active Drive Sync:** `My Computer (2)\Thai_RVC_WebUI`
 
-3. Version     : v7.1 (+0.1 per update)
+---
 
-4. Target Path : /About-Project.md (My Computer (2)\Thai_RVC_WebUI\About-Project.md)
+## §0 — Executive Project Snapshot (ข้อมูลสรุปสถานะโปรเจกต์จริง ณ ปัจจุบัน)
 
-5. Credit      : Made And Checked By DELTA SYNTH & All Code Agentic AI Engine
-   Original by Patiphat Wongyai (Delta)
+| ข้อมูลหลัก (Specification) | ค่าจริงที่ตรวจสอบแล้ว (Verified Value) |
+| :--- | :--- |
+| **ชื่อโปรเจกต์ (Project Name)** | `Thai_RVC_WebUI` — DELTA RVC Studio × DiffSinger Unified Voice Engine |
+| **รุ่นเอกสารแม่บท (Document Version)** | `v8.0` (Master Research & Permanent Engineering Standard) |
+| **รุ่นโปรดักชันหลัก (Active Core Build)** | `Program.py` **v5.8** (Standalone Zero-Silence + `AGENTS.md §21`) + `Start-The-Program.bat` **v3.1** |
+| **ฐานรันไทม์ (Protected Runtime)** | Embedded Python **3.10.11** (`runtime\python.exe`) — **ห้ามแก้ไขไฟล์ภายในโดยเด็ดขาด** |
+| **พอร์ตบริการ (Dedicated Ports)** | **Thai RVC WebUI = `9378`** (`http://127.0.0.1:9378`) \| **DiffSinger AI = `20320`** (DDP `9379`) |
+| **ขนาดโค้ดเบส (Codebase Coverage)** | **1,427 ไฟล์** ในขอบเขต (`797` Code/Config/Docs + `630` Binary/Asset Read-only) \| **655** Active Verified Files (`0` errors) |
+| **ประวัติการพัฒนาที่สกัดข้อมูล** | **51 Git Commits** (`2026-07-21` – `2026-12-30`) + **28 ไฟล์ `history/`** + **2 ไฟล์ `Editing/`** + `CHANGELOG.md` |
+| **คลังโมเดลบนเครื่อง (Verified Assets)** | RVC Pretrained/Core/UVR5 **34/34 ไฟล์ครบ** \| `assets/weights/` **144 ไฟล์** \| `assets/indices/` **5 ไฟล์** |
+| **สถานะสุขภาพระบบ (Health Status)** | 🟢 **Zero Known Defects** (`verify_project_health.py` PASS, `verify_assistant_and_hub.py` PASS, `runtime/` diff = 0) |
 
-6. Purpose     : แผนแม่บทและรายชื่อไฟล์ซอร์สโค้ดหลักทั้งหมดของโปรเจกต์ Thai_RVC_WebUI /
-   Master project blueprint and active primary source code file registry
-   ============================================================================ -->
+---
 
-# ══════════════════════════════════════════════════════════════════
+## 1. Origin & Significance (ที่มาและความสำคัญของโปรเจกต์)
 
-# 📋 About-Project — Thai_RVC_WebUI
+* **TH:** โปรเจกต์ `Thai_RVC_WebUI` พัฒนาขึ้นโดย **DELTA SYNTH (Patiphat Wongyai)** จากรากฐานของ `RVC-Project` เพื่อสร้างสตูดิโอผลิตเสียงร้อง AI ภาษาไทยแบบครบวงจร (RVC v1/v2 + UVR5 + DiffSinger + OpenUtau Voicebank Maker) บน Windows 10/11 โดยแก้ปัญหาเชิงโครงสร้างที่พบจริงในต้นฉบับ ได้แก่ อาการเสียงแตกพร่า (Double-Scaling Distortion), ปัญหาพาธภาษาไทย/Unicode กับ FAISS และ Windows, การพังของ Embedded Python จาก `desktop.ini`/Package Conflict, บั๊ก Batch Render ค้างหลังไฟล์ที่ 40, ความสับสนของตำแหน่งไฟล์ดัชนี `.index`, และอาการหน้าจอ/CMD เงียบกริบขณะประมวลผลยาวนาน
+* **EN:** Developed by **DELTA SYNTH (Patiphat Wongyai)** atop `RVC-Project`, `Thai_RVC_WebUI` delivers a unified Thai AI vocal production studio combining RVC v1/v2 voice conversion, UVR5 stem separation, DiffSinger synthesis, and OpenUtau Voicebank packaging on Windows 10/11. Through continuous empirical debugging across 51 commits and 28 archived engineering sessions, it systematically resolves real-world audio distortion, Unicode/FAISS path failures, Windows embedded runtime dependency conflicts, batch-rendering stalls, index dispersion, and silent UI/CMD execution.
 
-# 🎙️ DELTA RVC Studio x DiffSinger 2.5.1 Unified Voice Engine
+---
 
-# ══════════════════════════════════════════════════════════════════
+## 2. Working Objectives (วัตถุประสงค์ของการทำงาน)
 
-> ### ⚠️ คำสั่งบังคับและกฎเหล็กประจำโปรเจกต์ (Mandatory Directives)
->
-> 1. **Preserve Before Replace**: โค้ดเดิมที่ผ่านการทดสอบและทำงานได้ถูกต้องถือเป็น Primary Reference ห้ามรื้อหรือเขียนใหม่ยกชุด ให้ใช้วิธีแก้ไขเฉพาะจุดที่ต้นเหตุ (Surgical Edit)
->
-> 2. **Strict Root Hygiene**: โฟลเดอร์ Root (`My Computer (2)\Thai_RVC_WebUI\`) ต้องมีเฉพาะไฟล์ Entry Point หลัก, Batch Launcher และ Config สำคัญเท่านั้น ไฟล์สำรอง/สคริปต์ตรวจสอบต้องอยู่ใน `AI_Agent_Commands_And_Archive/` และไฟล์ขยะทั้งหมดต้องถูกกรองด้วย `.gitignore` (v2.7.0)
->
-> 3. **Isolated Python Runtime**: การรันสคริปต์ ML, Feature Extraction, Binarize, Training และ WebUI ต้องใช้ `runtime\python.exe` เป็นหลักเสมอ และห้ามแก้ไขไฟล์ใดๆ ภายใน `runtime/`
->
-> 4. **Resource & VRAM Safety**: เคลียร์แคช VRAM/RAM ทุกครั้งหลังเสร็จสิ้นกระบวนการ Inference หรือ Training ด้วย `clear_vram_safe()` ป้องกัน Out-of-Memory (OOM)
->
-> 5. **Multi-Model Safe Guarding**: ห้ามฮาร์ดโค้ด Path ตัวอักษรไดรฟ์ ให้ใช้ไดนามิกพาท (`PROJECT_ROOT`, `now_dir`) และส่งผ่านชื่อโมเดล (`sid`) เข้าฟังก์ชัน Inference ทุกครั้งเพื่อป้องกันโมเดลสูญหาย
->
-> 6. **Autonomous Verification**: ทุกการแก้ไขต้องพิสูจน์ด้วยการตรวจสอบไวยากรณ์ (`ast.parse`, `py_compile`) และการทดสอบจริงก่อนส่งมอบ ห้ามสรุปผลจากการอ่านโค้ดเพียงอย่างเดียว
->
-> 7. **Zero Known Defects**: มุ่งสู่ความสมบูรณ์แบบสูงสุด ทุกปุ่ม ทุกแท็บ และทุกฟังก์ชันต้องประสานงานร่วมกันได้อย่างราบรื่น ไร้บั๊กและไร้การแจ้งเตือนที่จุกจิกเกินจำเป็น
+* **TH:**
+  1. **คุณภาพเสียงระดับสตูดิโอและเสถียรภาพการเทรนสูงสุด:** คงคุณภาพการฝึกสอนเสียงของชุด Standalone 46 ไฟล์ที่ผ่านการพิสูจน์แล้ว (`preprocess.py` v3.3, `train.py` v3.3, `pipeline.py` v2.9, `studio_audio_clean.py` v1.3) โดยไร้เสียงแตก (`-0.45 dBFS` headroom) และไร้ phantom indexing
+  2. **มาตรฐานการจัดเก็บดัชนีเป็นหนึ่งเดียว (`AGENTS.md §21`):** สร้างและสแกนไฟล์ `<model_name>.index` เฉพาะใน `assets/indices/` ด้วย Atomic Write (`.tmp -> os.replace`) และบล็อกการเขียน/สแกนใน `logs/` ทุกกรณี
+  3. **การขานรับสถานะทันที (Zero-Silence Telemetry):** ทุกปุ่มและทุกโปรเซสต้องขานรับทันทีทั้งบน WebUI และหน้าต่าง CMD (`[CMD-*]`, `flush=True`) พร้อมสะท้อน stdout/stderr ของโปรเซสย่อยแบบเรียลไทม์
+  4. **ความพร้อมใช้งานแบบพกพา (Portable & Protected Runtime):** รันผ่าน `runtime\python.exe` (Python 3.10.11) แบบแยกสภาพแวดล้อม 100% (`PYTHONNOUSERSITE=1`) พร้อมสคริปต์ตรวจสอบสุขภาพอัตโนมัติที่ผ่าน `0` errors
+* **EN:**
+  1. **Studio-Grade Audio Fidelity & Proven Training Baseline:** Preserve the empirically proven 46-file Standalone training/inference pipeline with float-domain DSP headroom (`-0.45 dBFS`) and strict Anti-Phantom Indexing gates.
+  2. **Unified FAISS Indexing Standard (`AGENTS.md §21`):** Enforce `<model_name>.index` atomic persistence and lookup strictly inside `assets/indices/`, eliminating legacy `logs/` index scattering.
+  3. **Zero-Silence Instant Telemetry:** Guarantee immediate WebUI and flushed CMD acknowledgements across every handler, background job, and training subprocess.
+  4. **Isolated Portable Reliability:** Operate deterministically under protected `runtime\python.exe` (Python 3.10.11) with automated AST, compile, config, and behavioral verification gates.
 
-## §0 — สถานะเบื้องต้น (Initial Status)
+---
 
-| ข้อมูลหลัก (Key) | รายละเอียด (Specification) | 
-| ----- | ----- | 
-| **ชื่อโปรเจกต์ (Project Name)** | Thai_RVC_WebUI (DELTA RVC Studio x DiffSinger Unified Engine) | 
-| **เวอร์ชันปัจจุบัน (Current Version)** | v7.1 / Release v2.6.0 (My Computer (2) Unified Sync & Zero-Defect Training Edition) | 
-| **วันที่อัปเดตล่าสุด (Last Updated)** | 20 ธันวาคม 2569 (20 December 2026) | 
-| **โฟลเดอร์ซิงค์หลัก (Active Drive Sync)** | Google Drive > `My Computer (2)` > `Thai_RVC_WebUI` | 
-| **ระบบปฏิบัติการเป้าหมาย (Target OS)** | Windows 10 / 11 (64-bit) | 
-| **สภาพแวดล้อมรันไทม์ (Runtime)** | Embedded Python 3.12.10 (`runtime\python.exe`) — Protected Directory | 
-| **สแต็กเทคโนโลยี (Tech Stack)** | PyTorch (CUDA / DirectML / IPEX / CPU), Fairseq, Gradio, FAISS, Librosa, SoundFile, ONNX Runtime | 
-| **พอร์ตบริการเริ่มต้น (Dedicated Ports)** | **Thai RVC Server = `09378` (`9378`)** และ **Thai DiffSinger Server = `20320`** (DDP `9379`) | 
-| **สถานะการทำงาน (Operational Status)** | 🟢 พร้อมใช้งานเต็มรูปแบบ (ไฟล์หลัก 19 ชิ้น + เอกสารควบคุม + `.gitignore` อัปเดตตรงกันบน `My Computer (2)`) | 
+## 3. Required Tooling, Verified Runtime & MCP Integration (เครื่องมือ รันไทม์จริง และ MCP)
 
-## §1 — ประเภทของโปรแกรม (Program Type)
+### 3.1 Verified Runtime & Locked Dependency Baseline (`runtime\python.exe`)
 
-โปรแกรมประเภท **Unified AI Voice Conversion & Vocal Synthesis Studio (Desktop WebUI)** ที่รวม 2 เอนจินเสียงระดับโลกเข้าไว้ด้วยกันในหน้าต่างเดียว:
+| Component / Package | Verified Installed Version | Recommended Pin Rule | Engineering Rationale (เหตุผลจากการวิจัยจริง) |
+| :--- | :--- | :--- | :--- |
+| **Python Runtime** | `3.10.11` (Embedded Windows x64) | `runtime\python.exe` (Protected) | ห้ามแก้ไข `runtime/` โดยตรง; ใช้ `PYTHONNOUSERSITE=1` กันไลบรารีระบบชน |
+| **PyTorch** | `2.3.1+cpu` (รองรับ CUDA / DirectML) | `torch==2.4.1` (เมื่อใช้ `torch-directml` บน Py3.10) | ใช้ `add_safe_globals([Dictionary])` + `weights_only=False` รองรับ PyTorch 2.6+ ด้วย |
+| **Gradio** | `3.34.0` | `gradio==3.34.0` | เข้ากันได้ 100% กับ UI Layout และ `gr.update()`; ห้ามใส่ relative URL `/...` ใน Markdown |
+| **FAISS** | `faiss-cpu 1.16.1` | `faiss-cpu` | รองรับ Unicode path ผ่านตัวจัดการพาธ + Adaptive Guard (`<256` → `IndexFlatL2`) |
+| **NumPy** | `1.26.4` | `numpy==1.26.4` (`<2.0`) | Numba, Librosa 0.9.1 และ RVC C-extensions ต้องใช้ NumPy 1.x เท่านั้น |
+| **PyAV (`av`)** | `12.0.0` | `av>=12.0.0,<16` (`--only-binary=:all:`) | `av==10.0.0` ไม่มี binary wheel บน PyPI; `audio.py` ใช้ `layout="mono"` + `next_pts` |
+| **Fairseq** | `0.12.2` | `fairseq==0.12.2` (pre-built cp310 wheel) | Embedded Python ไม่มี `Python.h` สำหรับคอมไพล์ sdist C++ |
+| **Librosa / SoundFile / SciPy** | `0.9.1` / `0.14.0` / `1.15.3` | ตรึงตาม `requirements.txt` | หัวใจหลักของการประมวลผล Mel-Spectrogram, Resampling (`soxr_vhq`) และ DSP |
+| **ONNX Runtime** | `1.23.2` + `directml 1.23.0` | `onnxruntime` / `onnxruntime-directml` | ใช้รัน RMVPE ONNX, UVR5 MDXNet และตรวจสอบโมเดลส่งออก |
+| **OmegaConf / PyYAML** | `2.3.0` / `6.0.4` | `omegaconf==2.3.0`, `PyYAML>=6.0.1,<7.0` | แก้ conflict `omegaconf 2.3.1` กับ `PyYAML==6.0` และห้ามใช้ `--ignore-installed` ทับ `.pyd` |
+| **setuptools / httpx / h11** | `80.10.2` / `0.29.0` / `0.16.0` | `setuptools>=77.0.3,<81`, `h11>=0.16.0` | รักษา `pkg_resources` ไว้และแก้ conflict กับ `httpcore2` |
 
-1. **RVC (Retrieval-based Voice Conversion) v1/v2**: ระบบแปลงเนื้อเสียงจากเสียงต้นฉบับไปสู่เสียงเป้าหมายด้วยความแม่นยำสูง รองรับอัลกอริทึม Pitch หลากหลาย (RMVPE, PM, Harvest, Dio, Crepe) และระบบเทรนที่รองรับทั้ง CUDA, AMD DirectML และ CPU
+### 3.2 Active Tooling, Verification Suite & MCP / AI Engines
+* **Verification Tools (`tools/`):** `tools/verify_project_health.py` (v1.3 — AST/Compile/Batch/YAML/JSONC/Imports), `tools/verify_assistant_and_hub.py` (v1.9 — Standalone & `§21` Gate), `tools/inventory_scan.py` (v1.1 — 100% Coverage Ledger)
+* **Hardware & Pretrain Utilities (Standalone):** `scan_cpu_gpu.py` (v1.4), `Prepare_Pretrained_Models.py` (v1.2)
+* **MCP & Agentic Ecosystem:** File/Workspace System Tools, Git/GitHub Sync, Delta Gemini Bridge / Gemini Live Assistant (`tools/gemini_live_assistant.py`), Chrome DevTools MCP (เมื่อตรวจวัด WebUI Performance)
 
-2. **DiffSinger (Diffusion Song Synthesizer) 2.5.1**: ระบบฝึกสอนและสร้างโมเดลขับร้องด้วย AI สังเคราะห์เนื้อเสียงและพิตช์ตามโน้ตเพลง เชื่อมต่อกับ OpenUtau
+---
 
-3. **UVR5 Audio Separator**: ระบบแยกเสียงร้อง (Vocal) และดนตรี (Instrumental) อัตโนมัติ
+## 4. File Mapping & Architecture (แผนผังตำแหน่งไฟล์และสถาปัตยกรรม)
 
-4. **OpenUtau Voicebank & Phonemizer Studio**: เครื่องมือแพ็กเกจ Voicebank และคำนวณการจัดระเบียบสระ/พยัญชนะภาษาไทยตามมาตรฐานเสียง DELTA SYNTH
-
-## §2 — ที่มาและความสำคัญ (Origin & Context)
-
-โปรเจกต์นี้ได้รับการพัฒนาขึ้นโดย **DELTA SYNTH (Patiphat Wongyai)** เพื่อตอบโจทย์การทำ AI Vocaloid, Utau, และ Voice Conversion ภาษาไทยอย่างสมบูรณ์แบบ โดยแก้ปัญหาที่พบในเวอร์ชันดั้งเดิม:
-
-* รวบรวมเวิร์กโฟลว์ที่กระจัดกระจาย (การแยกเสียง, การแปลงเสียง, การตัดคำ, การสร้างไฟล์ `.index`, การฝึกสอน DiffSinger) มารวมอยู่ใน WebUI เดียว
-
-* แก้ไขปัญหา Path ภาษาไทย, Pretrained v1/v2 Shape Mismatch, และบั๊กการรันบน Windows
-
-* รองรับการ Resume การเรนเดอร์เสียงแบบชุด (Smart Batch Resume) และระบบดึงอัปเดตจาก Google Drive (`My Computer (2)`) อัตโนมัติ
-
-## §3 — ส่วนประกอบและรายชื่อซอร์สโค้ดหลัก (Active Primary Source Code Tree)
+### 4.1 Verified Directory Structure (โครงสร้างโฟลเดอร์จริง ณ ปัจจุบัน)
 
 ```text
-Thai_RVC_WebUI/   [Google Drive Active Sync: My Computer (2)\Thai_RVC_WebUI\]
-├── AGENTS.md                        # [v6.0] มาตรฐานแม่บทการพัฒนาและตรวจสอบคุณภาพ DELTA SYNTH
-├── About-Project.md                 # [v7.1] แผนแม่บทและรายชื่อซอร์สโค้ดหลักทั้งหมด (ไฟล์นี้)
-├── My_Mapping.md                    # [v1.0] แผนที่โครงสร้างไฟล์และทะเบียนความครอบคลุม 100%
-├── Handoff.md                       # [v1.0] บันทึกสถานะส่งต่องานและงานคงค้างล่าสุด
-├── SPARK_THAI_RVC_BLUEPRINT.md      # [v3.4.0] พิมพ์เขียวสถาปัตยกรรมและแผนผังการซิงค์ My Computer (2)
-├── .gitignore                       # [v2.7.0] กฎกรองไฟล์ขยะ แคช ไบนารี และไฟล์ชั่วคราวทั้งหมด
-├── Program.py                       # [Core WebUI] ศูนย์กลาง WebUI หลักของระบบ DELTA SYNTH (Port 9378)
-├── infer-web.py                     # [Production Entry] ทางเลือกสำหรับ WebUI มาตรฐาน RVC
-├── realtime_gui.py                  # [GUI] หน้าต่างแปลงเสียงแบบเรียลไทม์
-├── utils.py                         # [v3.4] ระบบจัดการ Log, Hardware Guard, และ Exception Handler กลาง
-├── run_thai_finetune.py             # [v1.3] ไปป์ไลน์ Fine-Tune ภาษาไทยแบบครบวงจร (Preprocess -> Train -> Index)
-├── Start-The-Program.bat            # [v3.0] ตัวเรียกเปิดโปรแกรมหลัก (runtime\python.exe, Isolated Env)
-├── run_thai_finetune.bat            # [v1.1] ตัวเรียกไปป์ไลน์ Fine-Tune ภาษาไทย (100% ASCII, CRLF)
-├── Sync_Project_From_Drive.bat      # [v1.2] สคริปต์ซิงค์โปรเจกต์จาก My Computer (2)\Thai_RVC_WebUI
-├── Update_From_Drive.bat            # [v1.4.0] สคริปต์ดึงไฟล์อัปเดตทั้ง 21 ไฟล์หลักจาก My Computer (2) อัตโนมัติ
-├── requirements_core.txt            # รายการแพ็กเกจ Python หลัก
-├── requirements-amd.txt             # รายการแพ็กเกจสำหรับ AMD DirectML
-├── configs/                         # การตั้งค่าโมเดล ฮาร์ดแวร์ และ YAML สำหรับ RVC & DiffSinger
-├── infer/                           # โมดูลการอนุมานและการฝึกสอน RVC (Primary Core)
+E:\Thai_RVC_WebUI\   [Git main @ 638fb56 | Active Drive Sync: My Computer (2)\Thai_RVC_WebUI]
+├── AGENTS.md                        # [v6.0 + §21] กฎแม่บทการพัฒนา มาตรฐานคุณภาพ และข้อบังคับ FAISS .index
+├── About-Project.md                 # [v8.0] แผนแม่บท รายงานวิจัย และมาตรฐานถาวร (ไฟล์นี้)
+├── My_Mapping.md                    # [v1.4] แผนที่ตำแหน่งไฟล์ ทะเบียนเวอร์ชัน และ Relocation Log
+├── HANDOFF.md                       # บันทึกสถานะส่งต่องานล่าสุด (Append-Only)
+├── CHANGELOG.md                     # ประวัติการเปลี่ยนแปลงตามมาตรฐาน Keep a Changelog
+├── FIX_SUMMARY.md                   # [v1.1] สรุปการแก้ปัญหา Dependency & WinError 5 .pyd Lock
+├── SPARK_THAI_RVC_BLUEPRINT.md      # [v3.4.0] พิมพ์เขียวสถาปัตยกรรมและผังซิงค์ระบบ
+├── .gitignore                       # กรอง runtime/, assets/, logs/, Output/, history/, _snapshots/, .cwd_shim
+├── Program.py                       # [v5.8] Core WebUI Standalone (Port 9378 | §21 | Zero-Silence Instant ACK)
+├── utils.py                         # [v3.6] PoliteLogger, Hardware Guard & §21 Index Resolver
+├── realtime_gui.py                  # [v2.4] GUI แปลงเสียงเรียลไทม์ (WASAPI + Soft-Knee Protection)
+├── run_thai_finetune.py             # [v1.3] ไปป์ไลน์ Fine-Tune ภาษาไทยอัตโนมัติ
+├── scan_cpu_gpu.py                  # [v1.4] Standalone CPU/GPU/PCIe/ONNX Scanner (ไม่ import Program.py)
+├── Prepare_Pretrained_Models.py     # [v1.2] Standalone Pretrained Model Manager (RVC 34 ไฟล์ + DiffSinger)
+├── Start-The-Program.bat            # [v3.1] Launcher หลัก (100% ASCII, CRLF, UTF-8 No BOM -> Program.py)
+├── Install-File.bat                 # [v2.5] ตัวติดตั้งและซ่อมแซมแพ็กเกจ (Lock Detection, No --ignore-installed)
+├── Update_From_Drive.bat            # [v1.7.2] สคริปต์ดึงอัปเดตจาก Google Drive พร้อม AST Check
+├── Sync_Project_From_Drive.bat      # [v1.2] ซิงค์โปรเจกต์จาก My Computer (2)\Thai_RVC_WebUI
+├── run_thai_finetune.bat            # [v1.1] ตัวเรียก Fine-Tune ภาษาไทย
+├── update_runtime.bat / fix_pip_env.bat / Install_Environment.bat / Install_Missing_Tools.bat
+├── requirements.txt / requirements_core.txt / requirements-amd.txt
+├── .vscode/                         # settings.json (v1.2 + ::1), launch.json (v1.2), tasks.json (v1.1) [JSONC]
+├── configs/                         # config.py (Hardware Auto-Detect), config.json (§21), v1/*.json, v2/*.json
+├── infer/
 │   ├── modules/
-│   │   ├── vc/modules.py            # คอร์เอนจิน RVC Inference (get_vc, vc_single, vc_multi)
-│   │   ├── uvr5/                    # คอร์เอนจิน UVR5 Separation (AudioPre, AudioPreDeEcho)
-│   │   └── train/                   # โมดูลฝึกสอน RVC (Audited Zero-Defect Pipeline)
-│   │       ├── train.py             # [v3.3] ลูปฝึกสอนหลัก + Pretrained v1/v2 Guard + Graceful Resume
-│   │       ├── rvc_train_utils.py   # [v2.1] ตัวจัดการ Checkpoint, Smart Pretrain Loader, Safe State Dict
-│   │       ├── preprocess.py        # [v3.3] ตัดแบ่งและทำความสะอาดไฟล์เสียง Dataset (Anti-Junk Guard)
-│   │       ├── extract_feature_print.py  # [v3.0] สกัดฟีเจอร์ HuBERT/ContentVec (v1 256 / v2 768)
-│   │       └── extract/
-│   │           ├── extract_f0_print.py      # [v2.7] สกัดค่า Pitch F0 (PM/Harvest/Dio/RMVPE)
-│   │           ├── extract_f0_rmvpe.py      # [v2.7] สกัดค่า F0 ด้วย RMVPE (CUDA/CPU)
-│   │           └── extract_f0_rmvpe_dml.py  # [v2.6] สกัดค่า F0 ด้วย RMVPE สำหรับ AMD DirectML
+│   │   ├── session_manager.py       # [v1.5] Session Auto-Save/Restore & BackgroundJobManager + Live CMD Echo
+│   │   ├── openutau_vb_maker.py     # สร้างและแยกโฟลเดอร์คลังเสียง OpenUtau พร้อมโอน oto.ini
+│   │   ├── vc/
+│   │   │   ├── modules.py           # [v2.1] คลาส VC (get_vc, vc_single, vc_multi, Smart Batch Resume)
+│   │   │   ├── pipeline.py          # [v2.9] F0 + FAISS + HuBERT + net_g.infer + Float-Domain RMS/Polish
+│   │   │   └── utils.py             # [v2.1] load_hubert & get_index_path_from_model (§21 Strict)
+│   │   ├── uvr5/                    # modules.py (v1.9), preprocess.py (v1.7), mdxnet.py (v1.7)
+│   │   ├── onnx/                    # export.py (ส่งออก .pth -> .onnx)
+│   │   └── train/                   # [Proven 46-File Training Baseline]
+│   │       ├── train.py             # [v3.3] ลูปฝึกสอน RVC หลัก + Pretrain v1/v2 Guard + Graceful Resume
+│   │       ├── rvc_train_utils.py   # [v2.1] Checkpoint, Smart Pretrain & Atomic Auto-Rebuild Filelist
+│   │       ├── preprocess.py        # [v3.3] เตรียมชุดข้อมูลเสียง WAV + กรองไฟล์ขยะ + 8ms Hann Fade
+│   │       ├── extract_feature_print.py  # [v3.0] สกัด HuBERT/ContentVec (256-dim / 768-dim)
+│   │       └── extract/             # extract_f0_print.py (v2.7), extract_f0_rmvpe.py (v2.7), _dml.py (v2.6)
 │   └── lib/
-│       ├── uvr5_pack/               # โครงข่ายประสาทเทียม UVR5 (lib_v5/nets)
-│       └── train/                   # ไลบรารีคอร์ฝึกสอน RVC (Audited Zero-Defect Lib)
-│           ├── data_utils.py        # [v1.4] Dataset Loader & Distributed Bucket Sampler
-│           ├── utils.py             # [v1.6] HParams, Checkpoint & Training Helpers
-│           ├── losses.py            # [v1.4] Feature, Generator, Discriminator & KL Losses
-│           ├── mel_processing.py    # [v1.4] STFT & Mel-Spectrogram Pipeline
-│           └── process_ckpt.py      # [v1.5] ส่งออกและบีบอัดไฟล์น้ำหนักโมเดล .pth
-├── tools/                           # เครื่องมือเสริม (export_onnx.py, infer_cli.py, pymss_webui.py ฯลฯ)
-├── DiffSinger_Training/             # คอร์โฟลเดอร์ DiffSinger (data, checkpoints, scripts)
-├── assets/                          # คลังโมเดล (weights, indices, uvr5_weights, pretrained_v2) [Ignored in Git]
-├── Output/                          # โฟลเดอร์ปลายทางสำหรับผลลัพธ์การเรนเดอร์ทั้งหมด [Ignored in Git]
-├── history/                         # บันทึกประวัติการพัฒนาตามมาตรฐาน save-and-summary [Ignored in Git]
-├── runtime/                         # Python 3.12.10 Isolated Environment [Protected & Ignored in Git]
-└── AI_Agent_Commands_And_Archive/   # คลังจัดเก็บสคริปต์และไฟล์สำรอง [Ignored in Git]
-
-
+│       ├── audio.py                 # [v1.9] PyAV 12+ AudioResampler + next_pts (แก้คำเตือน libav.f32le)
+│       ├── rmvpe.py                 # [v1.5] Vectorized RMVPE + Short-Audio Guard
+│       ├── slicer2.py               # [v1.5] Audio Slicer + int16 Overflow & Empty Guards
+│       ├── studio_audio_clean.py    # [v1.4] Studio Vocal Clean & C1 Soft-Knee Limiter (-0.45 dBFS)
+│       └── train/                   # data_utils.py (v1.4), utils.py (v1.6), losses.py (v1.4), mel_processing.py (v1.4), process_ckpt.py (v1.5)
+├── tools/                           # verify_project_health.py (v1.3), verify_assistant_and_hub.py (v1.9),
+│                                    # inventory_scan.py (v1.1), gemini_live_assistant.py, export_onnx.py (v2.3),
+│                                    # infer_cli.py (v1.2), infer_batch_rvc.py (v1.2), rvc_for_realtime.py (v2.3)
+├── DiffSinger/                      # Submodule เอนจิน DiffSinger AI (Port 20320)
+├── assets/                          # [Ignored in Git] weights (144), indices (5), uvr5_weights (10), pretrained (28), hubert, rmvpe
+├── history/                         # [Ignored in Git] บันทึกประวัติปิดงานทั้งหมด (28+ ไฟล์)
+├── _snapshots/                      # [Ignored in Git] จุดสำรอง Pre-Edit Snapshot พร้อม SHA-256 MANIFEST
+└── runtime/                         # [PROTECTED READ-ONLY] Embedded Python 3.10.11 ห้ามแก้ไข
 ```
 
-## §4 — รูปแบบการทำงานและกลไกการประสานงาน (Workflow & Coordination Mechanisms)
-
-ทุกโมดูลในระบบสามารถประสานงานร่วมกันแบบ **Closed-Loop AI Vocal Production Pipeline** ดังนี้:
+### 4.2 Closed-Loop Architecture & Telemetry Flow
 
 ```mermaid
 flowchart TD
-    A["เพลงต้นฉบับ (Original Song Audio)"] --> B["🎛️ แท็บ UVR5 Separation"]
-    B -->|"แยกดนตรี (Instrumental)"| C["ไฟล์ดนตรีสำหรับมิกซ์เสียง"]
-    B -->|"แยกเสียงร้องเดี่ยว (Isolated Vocal)"| D["🎙️ แท็บ RVC Inference (Single / Batch)"]
+    U["ผู้ใช้ (User / WebUI :9378)"] -->|"1. กดปุ่ม / เลือกโมเดล"| P["Program.py v5.8 (Standalone WebUI)"]
+    P -->|"_ack_cmd() + yield ทันที"| CMD["หน้าต่าง CMD (Live Flush Telemetry)"]
+    P -->|"แยกเสียงร้อง/ดนตรี"| UVR["UVR5 / MDXNet (v1.9 / v1.7)"]
+    UVR -->|"Isolated Vocal"| VC["VC Engine (modules.py v2.1 + pipeline.py v2.9)"]
+    IDX["assets/indices/<model>.index (§21)"] -->|"Exact Stem Match (No logs/)"| VC
+    WGT["assets/weights/<model>.pth"] --> VC
+    VC -->|"Float-Domain DSP (-0.45 dBFS)"| POL["studio_audio_clean.py v1.4 & audio.py v1.9"]
+    POL --> OUT["Output / OpenUtau VB Maker (oto.ini)"]
 
-    E["คลังโมเดลภายนอก (Raw Model Files)"] --> F["📦 แท็บ Smart Model Router"]
-    F -->|"RVC .pth & .index"| G["assets/weights & assets/indices"]
-    F -->|"DiffSinger Checkpoints"| H["DiffSinger_Training/checkpoints"]
-
-    G --> D
-    D -->|"เรนเดอร์เสียงใหม่ (Converted Vocals)"| I["โฟลเดอร์ Output/"]
-
-    J["ชุดเสียงฝึกสอน (Dataset WAVs)"] --> K["⚙️ Preprocess -> F0 -> HuBERT Feature"]
-    K -->|"train.py + rvc_train_utils.py"| L["โมเดล RVC .pth + FAISS .index"]
-    L --> G
-
-    M["เนื้อเพลงภาษาไทย + โน้ต (Lyrics & Notes)"] --> N["🇹🇭 OpenUtau Thai Phonemizer Studio"]
-    N -->|"Phoneme Seq & Durations"| O["🎶 DiffSinger Studio & Pipeline"]
-    H --> O
-    O -->|"Binarization & Train"| P["ส่งออกโมเดล .onnx (ONNX Voicebank)"]
-
-    P --> Q["🎤 OpenUtau Voicebank Studio"]
-    I --> Q
-    Q -->|"แพ็กเกจอัตโนมัติ"| R["ไฟล์ติดตั้งสำเร็จรูป (.zip Voicebank สำหรับ OpenUtau)"]
-
-
+    DS["Dataset Audio WAVs"] -->|"1. Preprocess"| TR1["preprocess.py v3.3"]
+    TR1 -->|"2. Pitch & Feature"| TR2["extract_f0_*.py & extract_feature_print.py"]
+    TR2 -->|"3. Filelist Gate"| TR3["train.py v3.3 + rvc_train_utils.py v2.1"]
+    TR3 -->|"4. Export Model"| WGT
+    TR3 -->|"5. Atomic Write (.tmp -> replace)"| IDX
+    TR1 -.->|"Live stdout echo"| CMD
+    TR2 -.->|"Live stdout echo"| CMD
+    TR3 -.->|"Live stdout echo"| CMD
+    BG["BackgroundJobManager (session_manager.py v1.5)"] -.->|"[CMD-JOB:*] flush"| CMD
+    P --> BG
 ```
 
-### การประสานงานระหว่างกลไกหลัก:
+---
 
-1. **Drive Coordination (`My Computer (2)`)**: ใช้ `Update_From_Drive.bat` (v1.3.0) หรือ `Sync_Project_From_Drive.bat` (v1.2) เพื่อดึงไฟล์ซอร์สโค้ดหลักทั้ง 19 ไฟล์จาก `My Computer (2)\Thai_RVC_WebUI` ลงเครื่องพร้อมสำรองไฟล์เดิมอัตโนมัติใน `_drive_update_backups/`
+## 5. Primary Goals & Milestones (เป้าหมายหลักและความคืบหน้าจริง)
 
-2. **Training Pipeline (Anti-Phantom Indexing)**: บังคับลำดับ `1. preprocess.py -> 2. extract_f0_*.py -> 3. extract_feature_print.py -> 4. train.py -> 5. train_index` พร้อมตรวจสอบความตรงกันของเวอร์ชันโมเดล v1 (256-dim) / v2 (768-dim) อัตโนมัติ
+- [x] **M1 (Oct 2026):** บูรณาการ RVC WebUI เข้ากับธีม DELTA SYNTH (Red `#CC2200`, Leelawadee UI, สองภาษา TH/EN)
+- [x] **M2 (Oct 2026):** สร้าง Smart Model Router, Safe Process Tracking (`SubprocessManager`) และ Windows Junk Sentinel
+- [x] **M3 (Nov 2026):** แยก Dual-Server (`RVC :9378` / `DiffSinger :20320`), ทำ Root Hygiene Cleanup (ล้างขยะ 4,644 ไฟล์) และรวมพิมพ์เขียว `SPARK_THAI_RVC_BLUEPRINT.md`
+- [x] **M4 (01–15 Dec 2026):** ซ่อมแซม Embedded Runtime Python 3.10.11 — กำจัด `4,892` ไฟล์ `desktop.ini` ใน `site-packages`, อัปเกรด `av>=12.0.0,<16`, `fairseq==0.12.2`, `backports.tarfile` และแยกบทบาท `Start-The-Program.bat` vs `Install-File.bat`
+- [x] **M5 (19–20 Dec 2026):** Zero-Defect Audit ครบระบบเทรน 12 ไฟล์ + Root 7 ไฟล์, ย้ายฐานซิงค์สู่ `My Computer (2)\Thai_RVC_WebUI`, สร้าง `My_Mapping.md` และ `HANDOFF.md`
+- [x] **M6 (20 Dec 2026):** แก้บั๊กวิกฤตเสียงแตกพร่า Double-Scaling (`* 32768`) ใน `pipeline.py` v2.9 + `studio_audio_clean.py` v1.3, แก้ Batch Render ค้างหลังไฟล์ที่ 40 (`Program.py` v5.3), และแก้ `filelist.txt` mute-only crash (`rvc_train_utils.py` v2.1)
+- [x] **M7 (21 Dec 2026):** ปรับสมดุลโมดูลเสียง/พิตช์ `infer/lib/` ทั้ง 4 ไฟล์ (`audio.py` v1.9 แก้คำเตือน `libav.f32le` PTS, `rmvpe.py` v1.5 Vectorize, `slicer2.py` v1.5 `int16` overflow guard, `studio_audio_clean.py` v1.4) — บรรจุเป็นชุด **46-File Proven Standalone Suite**
+- [x] **M8 (23–27 Dec 2026):** แก้ `WinError 10054` Windows Asyncio Guard, ประกาศมาตรฐาน `AGENTS.md §21` (`assets/indices/<model_name>.index`), ทดลองสถาปัตยกรรม `staff.py` / Hot-Reload / Unified v9.x
+- [x] **M9 (30 Dec 2026):** **Strategic Architecture Consolidation** — ยืนยันชุด Standalone 46 ไฟล์เป็นฐานการเทรนหลัก (เทรนเสียงได้ดีที่สุด), คืน `scan_cpu_gpu.py` (v1.4) และ `Prepare_Pretrained_Models.py` (v1.2) เป็น Standalone, อัปเกรด `Program.py` (`v5.6`) + `vc/utils.py` (`v2.1`) + `utils.py` (`v3.6`) ให้สอดคล้อง `AGENTS.md §21` 100%, ลบ `staff.py` + `_snapshots/` ออกจาก GitHub (`cd3e19f`) และคืนพื้นที่ดิสก์ `3,056.29 MB`
+- [x] **M10 (30 Dec 2026):** **Zero-Silence Instant Response Upgrade** — อัปเกรด `Program.py` (`v5.8`) และ `session_manager.py` (`v1.5`) ให้ขานรับทันทีทุกปุ่ม/ทุกโปรเซสทั้ง WebUI และ CMD พร้อม Push ขึ้น GitHub `main` (`638fb56`)
+- [ ] **R1 (Future Roadmap):** เพิ่ม A/B Audio Preview เปรียบเทียบ RMVPE vs Harvest แบบ Real-time ก่อนเรนเดอร์ทั้งโฟลเดอร์
+- [ ] **R2 (Future Roadmap):** นำ `FastAssetCache` (Benchmark เร็วขึ้น 204x Warm Hit) มาผสานเข้า `Program.py` v5.x โดยไม่กระทบความเสถียรของลูปเทรน
+- [ ] **R3 (Future Roadmap):** เตรียมชุด Automated Regression Test สำหรับ End-to-End Inference + Index Pairing ภายใต้ `tools/`
 
-3. **Model Router ➔ RVC Inference**: จัดส่งไฟล์ `.pth` และ `.index` เข้าสู่ตำแหน่งมาตรฐาน และสั่งรีเฟรช Dropdown ในแท็บ Inference ได้ทันที
+---
 
-4. **UVR5 ➔ RVC Single / Batch Render**: เสียงร้องที่แยกออกมาจะถูกส่งต่อเข้าแท็บ Inference ได้โดยตรง
+## 6. Working Vision (วิสัยทัศน์ในการทำงาน)
 
-5. **Auto-Load & Memory Sentinel**: โหลดโมเดลเข้า VRAM แบบ On-Demand และเคลียร์หน่วยความจำหลังทำงานเสร็จทุกครั้ง
+* **TH:** สร้างมาตรฐานสตูดิโอเสียงร้อง AI ภาษาไทยที่ **ยั่งยืน โปร่งใส ตรวจสอบย้อนกลับได้ทุกบรรทัด และไม่พังซ้ำจากปัญหาเดิม** โดยยึดแนวคิด **"โค้ดที่พิสูจน์แล้วว่าเสียงดีต้องถูกคุ้มครองก่อนสิ่งอื่นใด"** พร้อมเอกสาร `About-Project.md`, `AGENTS.md`, `My_Mapping.md`, `HANDOFF.md` และแฟ้ม `history/` ที่ทำงานประสานเป็นหน่วยความจำวิศวกรรมระยะยาวให้ทั้งมนุษย์และ AI Agent ทุกรุ่นใช้งานต่อได้ทันทีโดยไม่หลงทาง
+* **EN:** Establish a sustainable, fully traceable Thai AI vocal engineering platform where empirically proven audio/training quality is strictly protected against speculative rewrites, backed by living architectural memory (`About-Project.md`, `AGENTS.md`, `My_Mapping.md`, `HANDOFF.md`, and `history/`) enabling zero-friction continuity across human developers and AI agents.
 
-## §5 — แผนการทำงานและสถานะการพัฒนา (Development Plan & Milestones)
+---
 
-| รหัส | รายการงาน (Task / Milestone) | สถานะ (Status) | รายละเอียดผลลัพธ์ | 
-| ----- | ----- | ----- | ----- | 
-| **M1** | บูรณาการ RVC WebUI เข้ากับธีม DELTA SYNTH | ✅ สำเร็จแล้ว | ออกแบบโทนสี #CC2200, ฟอนต์ Leelawadee UI, สองภาษา TH/EN | 
-| **M2** | Smart Model Router (Auto-Detect v1/v2/DS) | ✅ สำเร็จแล้ว | แยกโฟลเดอร์โมเดลอัตโนมัติ ไม่ต้องคัดลอกไฟล์ด้วยมือ | 
-| **M3** | แก้ปัญหา UVR5 Import Failure (`vr_network`) | ✅ สำเร็จแล้ว | ซ่อมแซม `preprocess.py` นำเข้าโมดูล `uvr5_pack` ถูกต้อง | 
-| **M4** | ซ่อมแซมระบบเรนเดอร์ RVC Single & Batch | ✅ สำเร็จแล้ว | เพิ่มพารามิเตอร์ `sid0`, Auto-Model Loading, แก้บั๊ก 400% Progress | 
-| **M5** | ระบบป้องกันไฟล์ขยะของ Windows Sentinel | ✅ สำเร็จแล้ว | กรองไฟล์ `desktop.ini`, `thumbs.db` ไม่ให้รบกวน Dataset | 
-| **M6** | DiffSinger 1-Click Pipeline Automation | ✅ สำเร็จแล้ว | รวม Binarize ➔ Train ➔ Export ONNX เป็นกระบวนการเดียว | 
-| **M7** | Thai Phonemizer Studio & Pitch Tuning | ✅ สำเร็จแล้ว | จำลองหน่วยเสียง CCV/VC/Vibrato ตามกฎสรีระภาษาไทย | 
-| **M8** | Gemini Evolution Consolidation & Root Hygiene Cleanup | ✅ สำเร็จแล้ว | แก้ไข `infer-web.py`, บูรณาการสคริปต์ซิงก์ GitHub, ล้างขยะ 4,644 ไฟล์ | 
-| **M9** | Dual-Server Separation (09378 & 20320) & Studio Audio Engine v2.6.0 | ✅ สำเร็จแล้ว | แยกพอร์ต RVC (`09378`) และ DiffSinger (`20320`), ปรับสมดุลเสียงร้องระดับสตูดิโอ | 
-| **M10** | Full 19-File Zero-Defect Audit, `My Computer (2)` Sync & `.gitignore` v2.7.0 | ✅ สำเร็จแล้ว | ตรวจสอบและแก้ไขบั๊กไฟล์ระบบเทรน 12 ไฟล์ + ไฟล์ Root 7 ไฟล์ครบชุด, ย้ายศูนย์กลางซิงค์ไป `My Computer (2)\Thai_RVC_WebUI`, อัปเดต `About-Project.md` (v6.8) และ `.gitignore` (v2.7.0) | 
-| **R1** | เพิ่มตัวเลือก Real-time Preview สำหรับ F0 Method | ⏳ Roadmap ถัดไป | ฟังเปรียบเทียบเสียงผลลัพธ์ของ RMVPE vs Harvest ก่อนเรนเดอร์จริง | 
-| **R2** | Standalone Batch Audio Converter Daemon | ⏳ Roadmap ถัดไป | รองรับการเรนเดอร์ใน Background ผ่าน REST API | 
+## 7. Working Identity & Permanent Engineering Standards (อัตลักษณ์และมาตรฐานถาวรของโปรเจกต์)
 
-## §6 — ข้อบังคับการปรับปรุงโค้ด (Optimization & Maintenance Protocol)
+### 7.1 Visual & Bilingual Identity (DELTA SYNTH UI Standard)
+* **Font:** `Leelawadee UI`, `Segoe UI`, `Tahoma`, sans-serif
+* **Color Palette:** Primary Red `#CC2200` • Black `#1A1A1A` • High-Contrast White `#F0F0F0` • Hover `#FF4422` • Pressed `#991100`
+* **Language:** สองภาษา **ไทย + อังกฤษ** 100% (ปลอดอักขระจีนยกเว้นพจนานุกรม/เนื้อร้องเฉพาะทาง)
 
-ทุกครั้งที่มีการแก้ไข ให้ปฏิบัติตามมาตรฐานกลาง 4 ขั้นตอน:
+### 7.2 มาตรฐานวิศวกรรมถาวร 10 ข้อ (Permanent Standards Derived from Project History)
+*มาตรฐานทั้ง 10 ข้อนี้กลั่นกรองจากปัญหาจริงที่เกิดซ้ำและแก้ไขสำเร็จตลอดประวัติการพัฒนา เพื่อใช้อ้างอิงเป็นกฎเหล็กถาวรในทุกการทำงานครั้งต่อไป:*
 
-1. **ANALYZE**: ตรวจสอบ Log, ค่าตัวแปร, การเชื่อมโยง Function Signature และ Exception จริง
+| รหัสมาตรฐาน | ชื่อมาตรฐาน | ข้อกำหนดเชิงปฏิบัติ (Mandatory Rule) | บทเรียนต้นทางที่พิสูจน์แล้ว |
+| :--- | :--- | :--- | :--- |
+| **STD-01** | **Protected `runtime/` Zone** | ห้ามแก้ไข ลบ หรือเขียนไฟล์ด้วยมือลงใน `runtime/` โดยเด็ดขาด; ใช้ `Install-File.bat` และเช็ค `git diff --stat runtime/` ทุกครั้ง | `History.15.12.26.txt`, `AGENTS.md §7` |
+| **STD-02** | **Preserve Proven Training Core** | ชุดฝึกสอนหลัก (`preprocess.py` v3.3, `train.py` v3.3, `infer/lib/train/*`, `rvc_train_utils.py` v2.1) คือ Baseline ที่พิสูจน์แล้วว่าเทรนเสียงได้ดีมาก ห้ามรื้อหรือเขียนทับโดยไม่มี A/B หลักฐานเสียงยืนยัน | การกู้คืนชุด 46 ไฟล์ (30-12-2026) |
+| **STD-03** | **Standalone Isolation (No Top-Level `Program` Import)** | `Program.py` v5.x รัน `queued_app.launch()` ที่ Top-Level ดังนั้นสคริปต์เสริม (`scan_cpu_gpu.py`, `Prepare_Pretrained_Models.py`, `tools/*`) **ห้าม `import Program`** เพื่อป้องกันเปิดเซิร์ฟเวอร์พอร์ต `9378` ค้าง | แก้ Broken Shim (30-12-2026 `cd3e19f`) |
+| **STD-04** | **FAISS Index Standard (`AGENTS.md §21`)** | ตั้งชื่อ `<model_name>.index` ตรงกับ `<model_name>.pth` 100% เก็บใน `assets/indices/` เท่านั้นด้วย Atomic Write (`.tmp -> os.replace`) ห้ามเขียน `trained_IVF*`/`added_IVF*` ใน `logs/` และบล็อก `logs/` ในตัวค้นหาดัชนีทุกตัว + ใช้ Adaptive Guard `<256 -> IndexFlatL2` | `Program.py` v5.6, `vc/utils.py` v2.1, `utils.py` v3.6 |
+| **STD-05** | **Zero-Silence Instant Response** | ทุก Handler งานหนักต้องเป็น Generator `yield` ขานรับทันทีในเสี้ยววินาทีแรก, ทุก Subprocess และ Background Job ต้องสะท้อน stdout ออก CMD พร้อม `flush=True`, ปุ่มเบาต้องใส่ `queue=False`, และห้ามตั้ง `quiet=True` ปิด URL ตอนเปิดเว็บ | `Program.py` v5.8, `session_manager.py` v1.5 (`638fb56`) |
+| **STD-06** | **Float-Domain Audio DSP & Headroom** | ห้ามคูณ `* 32768` เป็น PCM16 ก่อนเข้า `change_rms()` หรือ `studio_vocal_polish()`; คุม `rms2` floor $\ge 10^{-3}$, gain clamp $\le 3.5\times$, และใช้ $C^1$ soft-knee limiter เพดาน `-0.45 dBFS` (`0.95`) พร้อม `np.clip` ก่อนแปลง `int16` | แก้เสียงแตกพร่า `92.5%` clipping ใน `pipeline.py` v2.9 (20-12-2026) |
+| **STD-07** | **Anti-Phantom Indexing & Clean Stem** | ลำดับเทรนต้องเป็น `Preprocess -> F0 -> Feature -> Filelist Gate -> Train -> Index` เสมอ; ใช้ `_clean_stem()` ตัด `.wav.npy`/`.npy`/`.wav` และหยุดทันทีถ้าคู่ไฟล์จริง = `0` (ห้ามเทรนจากไฟล์ mute 2 บรรทัด) | `rvc_train_utils.py` v2.1, `Program.py` v5.4 |
+| **STD-08** | **PyAV 12+ & Monotonic PTS** | ใช้ `av>=12.0.0,<16` แบบ pre-built wheel เท่านั้น, ใช้ `av.AudioResampler` + ไล่ค่า `next_pts` ใน `audio.py` เพื่อกำจัดคำเตือน `libav.f32le` และรองรับส่งออก `.mp3`/`.m4a`/`.ogg` | `audio.py` v1.8–v1.9 (20–21-12-2026) |
+| **STD-09** | **Windows Batch & Dependency Safety** | ไฟล์ `.bat` ทุกไฟล์ต้องเป็น **English 100% (ASCII), Pure CRLF, UTF-8 without BOM** มีระบบ Log ถาวร, ห้ามใช้ `pip --ignore-installed` ทับ `.pyd` ขณะมี `runtime\python.exe` เปิดอยู่, และล็อก `numpy==1.26.4`, `setuptools>=77.0.3,<81`, `PyYAML>=6.0.1,<7.0` | `FIX_SUMMARY.md` v1.1, `History.15.12.26.txt` |
+| **STD-10** | **Snapshot, Evidence & Archiving Gate** | ก่อนแก้ไฟล์วิกฤตต้องสร้าง `_snapshots/<timestamp>/` พร้อม SHA-256 `MANIFEST.md`, รัน `verify_project_health.py` + `verify_assistant_and_hub.py` ยืนยันจริง และบันทึกประวัติปิดงานลง `history/DD-MM-YYYY_HH-MM.น.md` + อัปเดต `HANDOFF.md` / `My_Mapping.md` เสมอ | `check-and-fix-all-bug` Phase 0–8 |
 
-2. **PLAN**: ใช้แนวทาง Smallest Safe Change ไม่แก้ไขส่วนที่ทำงานดีอยู่แล้ว
+---
 
-3. **EXECUTE**: แก้ที่ Root Cause ไม่เขียน Patch ซ้อน Patch และรักษาโครงสร้างเดิม
+## 8. Project Uniqueness (เอกลักษณ์และจุดเด่น)
 
-4. **VERIFY**: รันตรวจสอบจริงผ่าน `runtime\python.exe` (`ast.parse`, `py_compile`) ทั้งกรณีปกติและกรณีผิดพลาด
+* **TH:**
+  1. **เสียงร้องไทยเป็นธรรมชาติด้วย Studio Vocal Clean & Headroom Limiter:** ล้างเสียงลม เสียงเป่าไมค์ และนอยส์โดยยังคงลูกคอและลมหายใจ พร้อมป้องกันเสียงแตกพร่าทุกจุด
+  2. **ทำงานต่อเนื่องแม้ปิดเบราว์เซอร์ (Background Persistence & Session Auto-Save):** บันทึกค่าฟอร์มทุกช่องแบบ Atomic JSON และรันงานยาวผ่าน `BackgroundJobManager` (`daemon=False`) พร้อม Reconnect และ Live CMD Echo
+  3. **สะพานเชื่อม RVC × DiffSinger × OpenUtau ครบวงจร:** แยกโฟลเดอร์ไฟล์เสียงที่เรนเดอร์ออกจากโฟลเดอร์ Voicebank Package พร้อมโอนไฟล์ `oto.ini` อัตโนมัติ
+  4. **ชุดทดสอบตัวเองอัตโนมัติในตัว (Self-Verifying Codebase):** มี `verify_project_health.py`, `verify_assistant_and_hub.py` และ `inventory_scan.py` คอยยืนยัน `0` syntax error, `0` BOM, `0` `.bat` non-ASCII, และ `100% §21 compliance`
+* **EN:**
+  1. **Studio-Grade Thai Vocal Fidelity:** Dedicated float-domain vocal cleaning and $C^1$ soft-knee headroom limiting preserve breathiness and vibrato without brickwall distortion.
+  2. **Browser-Disconnect Resilient Execution:** Atomic JSON session persistence and detached `BackgroundJobManager` workers survive browser refreshes with instant reconnection and live CMD streaming.
+  3. **End-to-End OpenUtau & DiffSinger Bridge:** Strict separation of rendered audio vs. Voicebank packaging with automatic `oto.ini` carry-over.
+  4. **Built-In Self-Verification Gates:** Automated health, coverage, and contract verification tools maintain zero-defect discipline across every change.
 
-## §7 — ตารางรายชื่อซอร์สโค้ดหลักและไฟล์วิกฤต (Primary Source Code & Critical Files Registry)
+---
 
-### 7.1 ไฟล์ควบคุมหลักและตัวเรียกใช้งาน (Root Entry Points, Launchers & Docs)
+## 9. Outcome Hypotheses & Empirical Research Report (สมมติฐานผลลัพธ์และรายงานผลการวิจัยทางวิศวกรรม)
 
-| ไฟล์ (File Path) | เวอร์ชัน | ระดับความสำคัญ | หน้าที่และข้อควรระวัง | 
-| ----- | ----- | ----- | ----- | 
-| `Program.py` | v2.6.0 | 🔴 วิกฤตสูงสุด | ไฟล์หลักของ WebUI ควบคุม UI Layout, Gradio Events, และ Wrappers ห้ามลบแท็บเดิม | 
-| `infer-web.py` | v2.6.0 | 🔴 วิกฤตสูงสุด | ไฟล์ WebUI ทางเลือก RVC ควบคุมการอนุมาน การฝึก และ UVR5 | 
-| `Start-The-Program.bat` | v3.0 | 🔴 วิกฤตสูงสุด | ตัวเรียกโปรแกรมหลักผ่าน `runtime\python.exe` พร้อมแยกสภาพแวดล้อม (`PYTHONNOUSERSITE=1`) | 
-| `utils.py` | v3.4 | 🔴 วิกฤต | ระบบจัดการ Log, Hardware Detection, และ Global Diagnostic Exception Handler | 
-| `run_thai_finetune.py` | v1.3 | 🔴 วิกฤต | ไปป์ไลน์ Fine-Tune ภาษาไทยแบบอัตโนมัติตั้งแต่เตรียมข้อมูลจนถึงสร้าง `.index` | 
-| `run_thai_finetune.bat` | v1.1 | 🟡 สำคัญมาก | สคริปต์รัน `run_thai_finetune.py` ด้วย `runtime\python.exe` (100% ASCII, CRLF) | 
-| `Update_From_Drive.bat` | v1.4.0 | 🟡 สำคัญมาก | ดึงไฟล์อัปเดตครบทุกไฟล์หลักรวม About-Project.md และ .gitignoreจาก `My Computer (2)\Thai_RVC_WebUI` พร้อมสำรองอัตโนมัติ | 
-| `Sync_Project_From_Drive.bat` | v1.2 | 🟡 สำคัญมาก | ซิงค์โครงสร้างโปรเจกต์จาก `My Computer (2)\Thai_RVC_WebUI` ลงเครื่อง | 
-| `SPARK_THAI_RVC_BLUEPRINT.md` | v3.4.0 | 🟡 สำคัญมาก | เอกสารพิมพ์เขียวสถาปัตยกรรมและแผนผังไฟล์สำหรับ AI Agent และนักพัฒนา | 
-| `AGENTS.md` | v6.0 | 🟡 สำคัญมาก | มาตรฐานแม่บทการเขียนโค้ด การตรวจสอบ และการส่งมอบงาน DELTA SYNTH | 
-| `About-Project.md` | v7.1 | 🟡 สำคัญมาก | แผนแม่บทและทะเบียนรายชื่อซอร์สโค้ดหลักทั้งหมดของโปรเจกต์ |
-| `My_Mapping.md` | v1.0 | 🟡 สำคัญมาก | แผนที่ตำแหน่งไฟล์ ทะเบียนความครอบคลุม 100% และ Relocation Log |
-| `Handoff.md` | v1.0 | 🟡 สำคัญมาก | บันทึกสถานะส่งต่องานล่าสุด ข้อควรระวัง และแผนงานถัดไป | 
-| `.gitignore` | v2.7.0 | 🟡 สำคัญมาก | รายชื่อไฟล์ขยะ แคช ไบนารี และไฟล์ชั่วคราวที่ต้องละเว้นจาก Git | 
+> ส่วนนี้เป็น **รายงานผลการวิจัยเชิงประจักษ์ (Empirical Engineering Research Report)** ที่สังเคราะห์จากข้อมูลความผิดพลาดจริง, Log รันไทม์, Benchmark, และประวัติการแก้ไขทั้งหมดของ `Thai_RVC_WebUI` (51 Commits + 28 ไฟล์ประวัติ `history/` + 2 ไฟล์ `Editing/`)
 
-### 7.2 ไฟล์คอร์ระบบฝึกสอนและประมวลผลเสียง (Audited RVC Training & Inference Core — 12 ไฟล์หลัก)
+### 9.1 สมมติฐานหลักและผลพิสูจน์ (Hypotheses vs. Measured Outcomes)
 
-| ไฟล์ (File Path) | เวอร์ชัน | ระดับความสำคัญ | หน้าที่และข้อควรระวัง | 
-| ----- | ----- | ----- | ----- | 
-| `infer/modules/train/train.py` | v3.3 | 🔴 วิกฤตสูงสุด | ลูปฝึกสอนหลัก (Generator/Discriminator), ป้องกัน v1/v2 Pretrain Shape Mismatch และ Checkpoint Resume | 
-| `infer/modules/train/rvc_train_utils.py` | v2.1 | 🔴 วิกฤตสูงสุด | ระบบค้นหา Checkpoint ล่าสุดและโหลด Pretrained Weights แบบปลอดภัย | 
-| `infer/modules/train/preprocess.py` | v3.3 | 🔴 วิกฤตสูงสุด | แบ่งช่วงและปรับระดับเสียง Dataset WAV พร้อมกรองไฟล์ขยะ | 
-| `infer/modules/train/extract_feature_print.py` | v3.0 | 🔴 วิกฤตสูงสุด | สกัดเวกเตอร์เสียง HuBERT / ContentVec (256-dim สำหรับ v1 / 768-dim สำหรับ v2) | 
-| `infer/modules/train/extract/extract_f0_print.py` | v2.7 | 🔴 วิกฤต | สกัดเส้น Pitch F0 แบบ Multi-Method (PM, Harvest, Dio, RMVPE) | 
-| `infer/modules/train/extract/extract_f0_rmvpe.py` | v2.7 | 🔴 วิกฤต | สกัดค่า F0 ด้วย RMVPE บน CUDA / CPU | 
-| `infer/modules/train/extract/extract_f0_rmvpe_dml.py` | v2.6 | 🔴 วิกฤต | สกัดค่า F0 ด้วย RMVPE สำหรับการ์ดจอ AMD DirectML (`torch-directml`) | 
-| `infer/lib/train/data_utils.py` | v1.4 | 🔴 วิกฤต | Dataset Loader, TextAudioLoader และ DistributedBucketSampler | 
-| `infer/lib/train/utils.py` | v1.6 | 🔴 วิกฤต | ตัวช่วยจัดการ HParams, Audio I/O และ Checkpoint ฝั่งไลบรารี | 
-| `infer/lib/train/losses.py` | v1.4 | 🟡 สำคัญมาก | ฟังก์ชันคำนวณ Loss (Feature, Discriminator, Generator, KL Divergence) | 
-| `infer/lib/train/mel_processing.py` | v1.4 | 🟡 สำคัญมาก | การคำนวณ STFT และ Mel-Spectrogram มาตรฐาน RVC | 
-| `infer/lib/train/process_ckpt.py` | v1.5 | 🟡 สำคัญมาก | ส่งออกและบันทึกน้ำหนักโมเดล `.pth` สำหรับนำไปใช้งาน Inference | 
-| `infer/modules/vc/modules.py` | Core | 🔴 วิกฤตสูงสุด | คอร์เอนจิน RVC Inference ควบคุมการโหลดโมเดลและการแปลงเสียง | 
-| `infer/modules/uvr5/preprocess.py` | Core | 🔴 วิกฤตสูงสุด | คลาสแยกเสียงร้อง/ดนตรี UVR5 เชื่อมต่อกับ `infer.lib.uvr5_pack.lib_v5` | 
-| `configs/config.py` | Core | 🔴 วิกฤต | ตรวจจับอุปกรณ์ฮาร์ดแวร์ (CUDA / DirectML / CPU) และตั้งค่า Path สภาพแวดล้อม | 
+| สมมติฐาน (Hypothesis) | การทดลอง / หลักฐานเชิงประจักษ์ (Measured Evidence) | ข้อสรุปผลการวิจัย (Research Finding) |
+| :--- | :--- | :--- |
+| **H1 (Audio DSP):** การย้ายการปรับสเกล PCM16 ไปไว้ขั้นตอนสุดท้ายและคุม RMS gain จะกำจัดอาการเสียงแตกพร่าได้โดยไม่ลดความใสของเสียงร้อง | ก่อนแก้ `pipeline.py` คูณ `* 32768` ก่อนเข้า `change_rms()` และ `studio_vocal_polish()` ทำให้เกิด clipping สูงถึง **`92.5%`** (RMS `-0.34 dBFS`); หลังแก้ใน `v2.9` + `studio_audio_clean.py v1.3` (floor `1e-3`, clamp `3.5x`, soft-knee `0.85–0.95`) อาการ clipping เหลือ **`0%`** และเพดานอยู่ที่ `-0.45 dBFS` | **ยืนยัน 100%** — ปฏิบัติการ DSP ทั้งหมดต้องอยู่ใน Float Domain `[-1.0, 1.0]` เท่านั้นจนถึงบรรทัดแปลงออก `int16` สุดท้าย |
+| **H2 (Architecture):** การแยก `staff.py` + หลอมรวมทุกอย่างเป็น Monolith v9.x อาจให้ฟีเจอร์บริหารจัดการเพิ่ม แต่ต้องแลกกับความเสี่ยงต่อคุณภาพการเทรนและการพังของ Thin Shim | ทดลองสร้าง `staff.py` (27 ธ.ค.) และหลอมรวมเป็น `Program.py v9.2–v9.7` (29–30 ธ.ค.) พบว่า: (1) การเปลี่ยนลูปเทรน/preprocess ทำให้บุคลิกเสียงเปลี่ยนไปจากชุด 46 ไฟล์ที่ผู้ใช้ประเมินว่าเทรนดีมาก, (2) เมื่อสลับกลับมาใช้ `Program.py v5.4` ไฟล์ Thin Shim (`scan_cpu_gpu.py v1.3`, `Prepare_Pretrained_Models.py v1.1`) พังด้วย `AttributeError` และไปเปิด Gradio ค้างเพราะ top-level `launch()` | **ค้นพบเชิงสถาปัตยกรรมสำคัญ:** โครงสร้าง **Standalone Modular** (เก็บ `Program.py` v5.x + สคริปต์เครื่องมือแยกอิสระ + รักษาชุดเทรน 46 ไฟล์เดิมไว้ 100%) ให้ความเสถียรและคุณภาพเสียงที่ดีกว่าการรื้อรวมศูนย์ |
+| **H3 (Windows Runtime):** ปัญหาพังขณะติดตั้ง/เปิดโปรแกรมบน Windows Embedded Python เกิดจาก `desktop.ini` ของ Google Drive และ C-extension wheel lock มากกว่าตัวโค้ด Python | พบ **`4,892` ไฟล์ `desktop.ini`** ถูก Google Drive แทรกลง `runtime\Lib\site-packages` (ทำให้ `import gradio` พังด้วย `WinError 267`), พบ `WinError 5 Access is denied` บน `_yaml.cp310-win_amd64.pyd` / `_multiarray_tests.cp310-win_amd64.pyd` เมื่อรัน `pip --ignore-installed` ขณะมี `runtime\python.exe` เปิดอยู่, และ `av==10.0.0` ไม่มี wheel บน PyPI | **ยืนยัน 100%** — ต้องแยก Launcher (`Start-The-Program.bat`) ออกจาก Installer (`Install-File.bat`), ล้าง `desktop.ini`/hollow `.dist-info`, ตรวจ process lock ก่อนรัน `pip`, และตรึง `av>=12.0.0,<16` + `setuptools>=77.0.3,<81` |
+| **H4 (Batch & UI Responsiveness):** การเก็บประวัติ log แบบ slice ดัชนีคงที่และฟังก์ชัน `return` แบบบล็อกทำให้ UI ค้างหลังไฟล์ที่ 40 และผู้ใช้เข้าใจว่าโปรแกรมค้าง | ใน `batch_render_tracker()` เก่า `deque(maxlen=30)` ร่วมกับ `lines[prev_lines_seen:]` ทำให้หลังไฟล์ที่ 40 ดัชนีเกินขนาดหน้าต่างจนจอค้าง; และ `vc_single_safe`/`export_onnx`/`_run_logged_subprocess` ไม่ `yield`/echo ออก CMD; หลังเปลี่ยนเป็น sliding-window overlap diff + `_ack_cmd()` + live subprocess echo พบการตอบสนองทันที (`< 50 ms` first ACK) | **ยืนยัน 100%** — Sliding-window diff + Generator `yield` + Flushed CMD Echo กำจัดปัญหา UI ค้างและอาการเงียบกริบได้สมบูรณ์ |
+| **H5 (Indexing & Disk Hygiene):** การเก็บไฟล์ `.index` ปะปนใน `logs/` ทำให้การสแกนช้าและเกิดความสับสนระหว่าง `trained_IVF*` กับ `added_IVF*` | Benchmark การสแกนบนโฟลเดอร์ `logs/` ขนาด 2,500 ไฟล์พบว่า `os.walk(logs)` ช้ากว่าการสแกนเฉพาะ `assets/indices/` อย่างมีนัยสำคัญ (`4.1x` Cold / `204x` Warm เมื่อใช้ Cache) และหลังบังคับ `AGENTS.md §21` การจับคู่ `<model_name>.index` ทำได้ตรง `100%` แม้ในกรณี env ชี้เข้า `logs/` | **ยืนยัน 100%** — มาตรฐาน `AGENTS.md §21` (`assets/indices/<model_name>.index` + Atomic Write) ลดความผิดพลาดและเพิ่มความเร็วการสแกนอย่างถาวร |
+| **H6 (Training Robustness):** ความล้มเหลวระหว่างเทรนมักเกิดจาก `filelist.txt` มีแค่ไฟล์ mute, `num_workers > 0` deadlock บน Windows, หรือ Pretrained v1/v2 dimension ไม่ตรงกัน | แก้ไขใน `rvc_train_utils.py` v2.1 (เพิ่ม `_clean_stem()` และ `_try_rebuild_filelist_from_disk()` แบบ Atomic พร้อมข้อความแจ้งยอดไฟล์รายโฟลเดอร์), ล็อก `num_workers=0` บน Windows Embedded Python, และตรวจมิติ 256-dim (v1) vs 768-dim (v2) ก่อนเริ่มลูปเทรน | **ยืนยัน 100%** — ป้องกัน Silent Crash และ Phantom Training ได้ครบทั้ง 3 รูปแบบ |
 
-## §8 — มาตรฐานส่วนต่อประสานผู้ใช้ (UI Standard)
+### 9.2 สถิติการกระจายตัวของปัญหาที่ค้นพบและแก้ไขตลอดอายุโปรเจกต์ (Root-Cause Taxonomy)
 
-โปรเจกต์นี้ใช้มาตรฐาน **DELTA SYNTH UI Standard**:
+| หมวดหมู่ปัญหา (Defect Category) | สัดส่วนโดยประมาณ | ตัวอย่างปัญหาจริงที่ถูกกำจัดแล้ว | มาตรการป้องกันถาวร |
+| :--- | :---: | :--- | :--- |
+| **Windows Runtime & Packaging** | 30% | `desktop.ini` 4,892 ไฟล์, `WinError 5` `.pyd` lock, `av==10.0.0`, `PyYAML`/`omegaconf`/`setuptools` conflict, `WinError 10054` asyncio | **STD-01, STD-08, STD-09** |
+| **Audio DSP & Pitch/Slicer** | 20% | Double-scaling `* 32768` (`92.5%` clipping), `libav.f32le` PTS warning, `slicer2` `int16` overflow, `rmvpe` short-audio crash | **STD-06, STD-08** |
+| **UI Responsiveness & Telemetry** | 20% | Batch freeze ที่ไฟล์ 40, หน้าเว็บ/CMD เงียบกริบขณะเรนเดอร์/เทรน/ส่งออก ONNX, `quiet=True` ซ่อน URL | **STD-05** |
+| **Training Pipeline & FAISS Index** | 18% | `filelist.txt` mute-only crash, v1/v2 mismatch, `trained_IVF*` ใน `logs/`, `<256` vectors FAISS crash, `num_workers > 0` deadlock | **STD-02, STD-04, STD-07** |
+| **Architecture & Doc Drift** | 12% | Broken Thin Shims (`scan_cpu_gpu.py`, `Prepare_Pretrained_Models.py`), `staff.py` phantom ref, `.zip.tmp` 3.2 GB ค้าง, version drift | **STD-03, STD-10** |
 
-* **แบบอักษร (Typography)**: `Leelawadee UI`, `Segoe UI`, `Tahoma`, sans-serif
+---
 
-* **โทนสีหลัก (Color Palette)**:
+## 10. Full Plan Details (รายละเอียดแผนงานและขั้นตอนการทำงานมาตรฐาน)
 
-  * DELTA Red (Accent): `#CC2200`
+```mermaid
+graph TD
+    A["Step 1: Analyze & Discover<br/>อ่าน AGENTS/HANDOFF/My_Mapping + สแกนจริง"] --> B["Step 2: Snapshot & Triage<br/>สำรอง _snapshots/ พร้อม SHA-256 + จัดลำดับ"]
+    B --> C["Step 3: Surgical Fix & Standards<br/>แก้เฉพาะต้นเหตุ + คง STD-01 ถึง STD-10"]
+    C --> D["Step 4: Automated Verify & Archive<br/>รัน Health/Assistant Tests + ซิงก์เอกสาร + history/"]
+```
 
-  * DELTA Dark Background: `#1A1A1A`
+* **Step 1 — Context & Discovery:** โหลด `AGENTS.md`, `About-Project.md`, `HANDOFF.md`, `My_Mapping.md`, ตรวจ `git status` และไฟล์ใน `logs/` เพื่อแยกอาการออกจากสาเหตุต้นตอ
+* **Step 2 — Safety Snapshot & Triage:** สำรองไฟล์ทุกตัวที่จะแก้ไขไว้ใน `_snapshots/DD-MM-YYYY_HH-MM/` พร้อมตรวจ `SHA-256` ใน `MANIFEST.md` (ห้ามทับหรือลบงานที่ยังไม่ได้ commit)
+* **Step 3 — Surgical Execution:** แก้ไขเฉพาะบรรทัดที่เป็นต้นเหตุตามกฎ **STD-01 ถึง STD-10**, อัปเดต 6-Field Header (`+0.2` version), และรักษาชุดเทรน/DSP เดิมไว้ 100%
+* **Step 4 — Evidence Verification & Sync:** รัน `runtime\python.exe tools\verify_project_health.py`, `runtime\python.exe tools\verify_assistant_and_hub.py`, `runtime\python.exe tools\inventory_scan.py` และ `git diff --stat runtime/` จนได้ `0` errors แล้วซิงก์ `My_Mapping.md`, `HANDOFF.md`, `About-Project.md` และบันทึก `history/DD-MM-YYYY_HH-MM.น.md`
 
-  * High Contrast White Text: `#F0F0F0`
+---
 
-  * Button Hover: `#FF4422`
+## 11. Correct Improvement Methodology (วิธีการปรับปรุงโปรเจกต์ที่ถูกต้อง)
 
-  * Button Pressed: `#991100`
+* **Preserve Before Replace & Surgical Edits:** แก้ไขทีละบรรทัดเฉพาะจุดที่พัง ห้ามรื้อไฟล์ที่ทำงานได้ดีอยู่แล้ว (โดยเฉพาะชุดเทรน 46 ไฟล์) และห้ามใส่ `except: pass` หรือ `# type: ignore` เพื่อกลืนปัญหา
+* **Resource-Aware Optimization Order:** ปรับลำดับจาก `1. Algorithm -> 2. Allocations & Redundant Scans -> 3. I/O & Atomic Writes -> 4. Concurrency/Queue -> 5. Caching -> 6. Micro-tuning` และเรียก `gc.collect()` + `torch.cuda.empty_cache()` หลังงานหนักเสมอ
+* **Mandatory Verification Gate:**
+  - [x] `runtime\python.exe tools\verify_project_health.py` — `655/655` active files, `0` Static errors, `0` Import errors
+  - [x] `runtime\python.exe tools\verify_assistant_and_hub.py` — `[ALL CHECKS PASSED]` (AST, `§21`, AI Hub, Standalone Tools)
+  - [x] `runtime\python.exe tools\inventory_scan.py` — `1,427/1,427` (`100.0%` coverage)
+  - [x] `git diff --stat runtime/` — ว่างเปล่า (`0` การแก้ไขใน `runtime/`)
+  - [x] ไฟล์ `.bat` ทุกไฟล์ — 100% ASCII English, Pure CRLF, UTF-8 without BOM
 
-* **ป้ายกำกับ (Bilingual Labels)**: แสดงผลสองภาษา `ภาษาไทย (English)` ในทุกองค์ประกอบ
+---
 
-* **กล่องข้อความสถานะ (Status Box)**: แสดงเส้นคั่น `====================================================================`, เวลาเริ่มต้น, เวลาสิ้นสุด และระยะเวลาที่ใช้ (⏱️ MM:SS)
+## 12. Comprehensive Work History Log (บันทึกประวัติการพัฒนาฉบับสมบูรณ์ตั้งแต่ต้นจนปัจจุบัน)
 
-## §9 — ประวัติการปรับปรุง (Work History)
+### 12.1 วิวัฒนาการ 6 ยุคหลักของโปรเจกต์ (Longitudinal Evolution — 6 Eras)
 
-| เวอร์ชัน (Ver.) | วันที่ (Date) | ผู้รับผิดชอบ (By) | รายละเอียดการปรับปรุง (Changelog) | 
-| ----- | ----- | ----- | ----- | 
-| **v5.0** | 10-10-2026 | DELTA SYNTH | รวม RVC v2 เข้ากับ DiffSinger 2.5.1 เริ่มต้นระบบ Unified WebUI | 
-| **v5.4** | 19-10-2026 | DELTA SYNTH | เพิ่ม Smart Model Router และ Thai Phonemizer Studio | 
-| **v6.0** | 22-10-2026 | DELTA SYNTH | เพิ่มระบบ Safe Process Tracking และ Windows Junk Sentinel | 
-| **v6.1** | 25-10-2026 | DELTA SYNTH | ซ่อมแซม One-Click Pipeline, เพิ่ม Adaptive FAISS Guard | 
-| **v6.2** | 26-10-2026 | DELTA SYNTH & AI | **[Zero-Defect Recovery]** ซ่อมแซม UVR5 Import Failure, เพิ่ม `sid0`, แก้ไข `batch_render_tracker` และกำจัดบั๊ก Progress Yield ซ้ำซ้อน | 
-| **v6.3** | 02-11-2026 | DELTA SYNTH & All Code Agentic AI | **[Evolution Consolidation & Workspace Hygiene]** แก้ไข SyntaxError `infer-web.py`, ยกระดับ `Sync_And_Push_GitHub.bat`, ล้างไฟล์ขยะ 4,644 ไฟล์ | 
-| **v6.4** | 02-11-2026 | DELTA SYNTH & gemini-memory-coordinator | **[Knowledge Graph & Multi-App Coordination]** เชื่อมโยง Knowledge Graph เข้ากับคลังเสียง Google Drive และจัดทำ `PROJECT_CONTEXT.md` | 
-| **v6.5** | 03-11-2026 | DELTA SYNTH & Gemini Spark | **[Gemini Spark Blueprint Integration]** บูรณาการ `SPARK_THAI_RVC_BLUEPRINT.md` สู่ Root Directory | 
-| **v6.6 (v2.6.0)** | 13-11-2026 | DELTA SYNTH & All Agentic AI | **[Dual-Server 09378/20320 & Studio Vocal Mastering]** แยกเซิร์ฟเวอร์ RVC (`09378`) และ DiffSinger (`20320`), เพิ่มระบบ Log แบบ 2 รูปแบบ และปรับสมดุลเสียงร้องระดับสตูดิโอ | 
-| **v6.8** | 20-12-2026 | DELTA SYNTH & All Code Agentic AI | **[My Computer (2) Migration, 19-File Audit & Git Hygiene v2.7.0]** ตรวจสอบและแก้ไขบั๊กไฟล์ระบบเทรน 12 ไฟล์ + ไฟล์ควบคุม Root 7 ไฟล์ครบชุด (แก้ Pretrain v1/v2 Shape Mismatch, 0 bare `except:`, UTF-8 without BOM), ย้ายศูนย์กลางซิงค์ Google Drive ไปยัง `My Computer (2)\Thai_RVC_WebUI`, อัปเดตทะเบียนซอร์สโค้ดหลักใน `About-Project.md` (v6.8) และอัปเดต `.gitignore` (v2.7.0) ให้ครอบคลุมไฟล์ขยะทั้งหมด | 
-| **v6.9** | 20-12-2026 | DELTA SYNTH & All Code Agentic AI | **[Full 21-File Cross-Audit & Canvas Markdown Fix]** แก้ไขรูปแบบ Markdown/Mermaid/Checkbox ที่ถูก escape ใน `About-Project.md`, อัปเดต `Update_From_Drive.bat` (v1.3.0) ให้ครอบคลุม `About-Project.md`, `.gitignore`, `SPARK_THAI_RVC_BLUEPRINT.md` และ `tools/` บน `My Computer (2)` พร้อมตรวจสอบ 0 บั๊ก 0 คำเตือนครบทั้ง 21 ไฟล์ | 
-| **v7.1** | 20-12-2026 | DELTA SYNTH & All Code Agentic AI | **[Full-Coverage Audit v2, My_Mapping.md, Handoff.md & 24-File Complete Pack]** ตรวจสแกนครบ 100% ตามมาตรฐาน check-and-fix-all-bug2, สร้าง `My_Mapping.md` (v1.0) และ `Handoff.md` (v1.0), แก้ไขรูปแบบ Markdown/Mermaid/Checkbox ใน `About-Project.md`, แพ็กเกจอัปเดตครบชุด 24 ไฟล์ และรวมความจำระยะยาว (Memory Consolidation) |
+1. **ยุคที่ 1 — ต้นน้ำ RVC-Project & Multi-Speaker Foundation (`ก.ค. – ส.ค. 2026`):** รับฐานโค้ด `RVC-Project`, เพิ่ม VST2/VST3 guides, GPU preprocessing/UVR5 และ Multi-Speaker CLI (`fc36cbd` → `81eed5e`)
+2. **ยุคที่ 2 — กำเนิด DELTA SYNTH Unified Studio (`ต.ค. – พ.ย. 2026`):** สร้างธีมแดง-ดำ DELTA SYNTH (`#CC2200`, Leelawadee UI), Smart Model Router, Thai Phonemizer, แยกพอร์ต `RVC :9378` / `DiffSinger :20320` และล้างไฟล์ขยะ 4,644 ไฟล์ (`About-Project.md v5.0 → v6.6`)
+3. **ยุคที่ 3 — Embedded Runtime & Windows Dependency Stabilization (`01 – 15 ธ.ค. 2026`):** กำจัด `desktop.ini` 4,892 ไฟล์ใน `site-packages`, ซ่อม PyAV (`av>=12.0.0,<16`), ล็อก `numpy==1.26.4` / `fairseq==0.12.2` / `omegaconf==2.3.0`, แยกบทบาท `Start-The-Program.bat` vs `Install-File.bat` (`Editing/History.01.12.26.txt`, `History.15.12.26.txt`, `CHANGELOG.md v3.0.11`)
+4. **ยุคที่ 4 — Zero-Defect Audio DSP & Proven 46-File Standalone Suite (`19 – 23 ธ.ค. 2026`):** รีเนม `webui.py -> Program.py`, แก้ Double-Scaling `* 32768` (`pipeline.py v2.9`), แก้ Batch 40-file Freeze (`Program.py v5.3`), แก้ `filelist.txt` mute-only (`rvc_train_utils.py v2.1`), แก้ `libav.f32le` PTS (`audio.py v1.9`), แก้ `WinError 10054` asyncio guard, และสร้างชุดสำรอง 46 ไฟล์ที่เทรนเสียงได้ดีเยี่ยม (`history/20-12-2026_*` – `23-12-2026_16-47.น.md`)
+5. **ยุคที่ 5 — Architectural Experiments (`staff.py`, Hot-Reload, Unified v9.x & `§21`) (`27 – 30 ธ.ค. 2026 เช้า-บ่าย`):** ทดลองแยก `staff.py` + Live Hot-Reload + `FastAssetCache` + หลอมรวม `Program.py v9.2–v9.7`, ประกาศมาตรฐานถาวร `AGENTS.md §21` (`assets/indices/<model_name>.index`), สร้างเครื่องมือตรวจ `verify_project_health.py` / `verify_assistant_and_hub.py` / `inventory_scan.py` และ `gemini_live_assistant.py` (`history/27-12-2026_*` – `30-12-2026_16-45.น.md`)
+6. **ยุคที่ 6 — Production Convergence: Verified Standalone v5.8 + `§21` + Zero-Silence (`30 ธ.ค. 2026 เย็น-ค่ำ`):** ยืนยันเลือกชุด 46 ไฟล์ Standalone เป็นฐานผลิตหลัก, แก้ Broken Shims (`scan_cpu_gpu.py v1.4`, `Prepare_Pretrained_Models.py v1.2`), ยกระดับ `Program.py` เป็น `v5.6 -> v5.8` (ตรง `§21` 100% + ขานรับทันที Zero-Silence + Live Subprocess Echo), อัปเกรด `session_manager.py v1.5`, คืนพื้นที่ดิสก์ `3,056.29 MB`, ทำความสะอาด GitHub ลบ `staff.py` + `_snapshots/` (`cd3e19f` → `638fb56`) และจัดทำรายงานวิจัยแม่บท `About-Project.md v8.0`
 
-## §10 — รายการตรวจสอบความสมบูรณ์ก่อนส่งมอบ (Verification Checklist)
+### 12.2 ตารางบันทึกประวัติการแก้ไขฉบับสมบูรณ์ (Master Chronological Log)
 
-- [x] ตรวจสอบไฟล์ระบบเทรน 12 ไฟล์ (`infer/modules/train/*`, `infer/lib/train/*`) ผ่าน `ast.parse` และ `py_compile` (0 errors, 0 bare `except:`)
-
-- [x] ตรวจสอบไฟล์ควบคุม Root 7 ไฟล์ (`Start-The-Program.bat`, `Sync_Project_From_Drive.bat`, `Update_From_Drive.bat`, `run_thai_finetune.bat`, `run_thai_finetune.py`, `utils.py`, `SPARK_THAI_RVC_BLUEPRINT.md`) ครบถ้วนและประสานงานกันได้สมบูรณ์
-
-- [x] อัปเดตปลายทางซิงค์หลักเป็น `My Computer (2)\Thai_RVC_WebUI` บน Google Drive และอัปโหลดเป็นไฟล์ต้นฉบับ (ไม่แปลงเป็น Google Docs)
-
-- [x] อัปเดตรายชื่อซอร์สโค้ดหลักทั้ง 19 ไฟล์ลงใน `About-Project.md` (v6.8) เรียบร้อยแล้ว
-
-- [x] เพิ่มรายชื่อไฟล์ขยะ แคช ไบนารี ไฟล์ซิงค์ และไฟล์ชั่วคราวทั้งหมดลงใน `.gitignore` (v2.7.0) เรียบร้อยแล้ว
-
-- [x] ไม่มีการแก้ไขไฟล์ใดๆ ในโฟลเดอร์ `runtime/` ตามกฎเหล็ก `AGENTS.md`
-
-- [x] บันทึกประวัติงานลงโฟลเดอร์ `history/` เรียบร้อยแล้ว
-### บันทึกการตรวจสอบและแก้ไขระบบเรนเดอร์ (20/12/2569 BE — v7.2)
-- **`infer/modules/vc/pipeline.py` (v2.9)**: แก้บั๊กวิกฤต Double-Scaling (`* 32768`) ใน `vc()` ที่ทำให้ `change_rms()` และ `studio_vocal_polish()` เกิดเสียงแตกพร่า (brickwall distortion), แก้ zero-pad slice เมื่อ `t_pad_tgt == 0`, รองรับพาธภาษาไทย/Unicode ของ FAISS, ตรวจ `k <= index.ntotal` และมิติ v1/v2, ใช้ `filter_radius` จริงใน `harvest` พร้อมกัน cache ค้าง และ sanitize NaN/Inf ก่อนแปลง `int16`
-- **`infer/modules/vc/modules.py` (v2.1)**: เพิ่มการตรวจโครงสร้าง `.pth` ป้องกันโหลดไฟล์เทรนดิบ `G_*.pth`, กำหนด `self.n_spk`, แปลงพารามิเตอร์ตัวเลขแบบกัน `None`, ป้องกันการแทนที่ `trained->added` ทับไฟล์ที่มีอยู่จริง และปรับ `format1` ให้เป็นมาตรฐาน
-- **`infer/modules/vc/utils.py` (v1.9)**: เพิ่ม Project Root fallback สำหรับ `assets/hubert/hubert_base.pt` และลบ silent `pass`
-- **`infer/lib/audio.py` (v1.8)**: เพิ่ม `av.AudioResampler` + `frame.pts = None` + flush ใน `wav2()` แก้บั๊กส่งออก `.mp3`/`.m4a`/`.ogg` บน PyAV 11/12/13+ และจำกัดช่วง `[-1.0, 1.0]` ใน `load_audio()` tuple
-- **`infer/lib/studio_audio_clean.py` (v1.3)**: ปรับ Header เป็นมาตรฐาน 6 ช่อง DELTA SYNTH และทดสอบ soft-knee limiter ร่วมกับ `pipeline.py` v2.9 ผ่านครบ
-- **`Program.py` (v5.3)**: แก้บั๊กหน้าจอ Batch Render Tracker และงานพื้นหลังค้างที่ไฟล์ที่ 40 (เปลี่ยนจาก `lines[prev_lines_seen:]` เป็น sliding-window overlap diff), เพิ่ม auto-load โมเดลอัตโนมัติเมื่อ `vc.net_g is None` และแก้ `_on_select_model` ไม่ให้แสดงสถานะพร้อมใช้งานเมื่อโหลดล้มเหลว
+| Date | Version / Commit | Author / Agent | Summary of Changes & Evidence Reference |
+| :--- | :--- | :--- | :--- |
+| `2026-07-21` – `2026-08-04` | Upstream (`fc36cbd`–`81eed5e`) | RVC-Project | ฐานโค้ด RVC ต้นน้ำ: GPU UVR5/Audio loading, PyMSS/DirectML, VST2/VST3 guides, Multi-speaker CLI |
+| `2026-10-10` – `2026-10-26` | `About v5.0–v6.2` | DELTA SYNTH & AI | รวม RVC v2 + DiffSinger 2.5.1, ธีม DELTA SYNTH, Smart Model Router, Thai Phonemizer, Safe Process Tracking, ซ่อม UVR5 import & Batch progress |
+| `2026-11-02` – `2026-11-13` | `About v6.3–v6.6` (`v2.6.0`) | DELTA SYNTH & All Agentic AI | ล้างขยะ 4,644 ไฟล์, บูรณาการ `SPARK_THAI_RVC_BLUEPRINT.md`, แยก Dual-Server `RVC :9378` / `DiffSinger :20320`, Studio Vocal Mastering |
+| `2026-12-01` | `v1.02.01` (`History.01.12.26.txt`) | DELTA SYNTH & AI | ปรับ CPU thread balancing (`OPENBLAS_NUM_THREADS=1`), แก้ DirectML fallback, เปลี่ยน `clean_dataset_folder()` เป็น read-only ไม่ลบไฟล์ผู้ใช้ |
+| `2026-12-15` | `v3.0.11` (`History.15.12.26.txt`) | DELTA SYNTH & Gemini AI | ล้าง `4,892` ไฟล์ `desktop.ini` ใน `site-packages`, อัปเกรด `av>=12.0.0,<16`, `fairseq==0.12.2` cp310 wheel, แยก Launcher vs Installer |
+| `2026-12-19` | `b76e0a1` – `75f4fc2` | DELTA SYNTH | เปลี่ยนชื่อ `webui.py -> Program.py` และ `Start_web_UI.bat -> Start-The-Program.bat`, เพิ่ม `i18n/locale/th_TH.json`, ปรับโครงสร้าง Repository |
+| `2026-12-20 02:49–05:07` | `About v6.8–v7.1`, `rvc_train_utils v2.1` | DELTA SYNTH & All Agentic AI | ย้ายศูนย์ซิงค์ไป `My Computer (2)`, ตรวจแก้ระบบเทรน 12 ไฟล์ + Root 7 ไฟล์, สร้าง `My_Mapping.md`/`HANDOFF.md`, แก้ `filelist.txt` mute-only crash (`history/20-12-2026_04-14.น.md`, `05-07.น.md`) |
+| `2026-12-20 05:26–08:05` | `Program v5.3–v5.4`, `pipeline v2.9` | DELTA SYNTH & All Agentic AI | แก้ Double-Scaling `* 32768` (`92.5%` clipping), แก้ Batch ค้างที่ไฟล์ 40, แก้ `wav2()` บน PyAV 12+, แก้ `omegaconf`/`setuptools`/`h11`, แก้เทรนเงียบไม่แจ้งเตือน (`history/20-12-2026_05-26.น.md`–`08-05.น.md`) |
+| `2026-12-21 11:44` | `audio v1.9`, `rmvpe v1.5`, `slicer2 v1.5` | DELTA SYNTH & All Agentic AI | แก้คำเตือน `libav.f32le` PTS, Vectorize RMVPE, แก้ `int16` overflow ใน `slicer2`, แพ็ก **46-File Proven Suite** (`history/21-12-2026_11-44.น.md`) |
+| `2026-12-23 16:47` | `2bc8506`, `Program v5.5` | DELTA SYNTH & All Agentic AI | ลบไฟล์ 0 ไบต์ขยะ, เพิ่ม Windows Asyncio Guard กัน `WinError 10054` (`history/23-12-2026_16-47.น.md`) |
+| `2026-12-27` – `2026-12-29` | `742b1b0`, `c33f7f2` | DELTA SYNTH & All Agentic AI | ประกาศ `AGENTS.md §21` (`assets/indices/`), สร้างชุดตรวจสุขภาพ `tools/verify_*.py`, ทดลอง `staff.py` + Live Hot-Reload + Unified `Program.py v9.2` (`history/27-12-2026_19-30.น.md` – `29-12-2026_23-39.น.md`) |
+| `2026-12-30 00:22–16:45` | `Program v9.5–v9.7` / `v6.1` Bench | DELTA SYNTH & All Agentic AI | รวบรวมประวัติ 22 แชต, ตรวจ ONNX Export, ทดลอง Acoustic Smoothness & Benchmark `FastAssetCache` (`4.1x` Cold / `204x` Warm) (`history/30-12-2026_00-22.น.md` – `16-45.น.md`) |
+| `2026-12-30 19:31–19:39` | `cd3e19f` (`Program v5.6`) | DELTA SYNTH & All Agentic AI | ยืนยันคืนชุด Standalone 46 ไฟล์ (SHA-256 ตรง 46/46), คืน `scan_cpu_gpu.py v1.4` & `Prepare_Pretrained_Models.py v1.2`, ปรับ `Program.py v5.6`/`vc/utils.py v2.1`/`utils.py v3.6` ตรง `§21` 100%, คืนพื้นที่ดิสก์ `3,056.29 MB`, ลบ `staff.py` & `_snapshots/` จาก GitHub (`history/30-12-2026_19-31.น.md`, `19-39.น.md`) |
+| `2026-12-30 19:52–20:43` | `638fb56` (`Program v5.8`, `session_manager v1.5`) | DELTA SYNTH & All Agentic AI | อัปเกรด **Zero-Silence Instant Response** ครบ 16 ฟังก์ชัน: `_ack_cmd()`, live subprocess echo ออก CMD, `vc_single_safe`/`export_onnx` generator `yield`, `BackgroundJobManager` Live CMD Echo, `queue=False` ปุ่มเบา, `quiet=False` (`history/30-12-2026_19-52.น.md`) |
+| `2026-12-30 21:00` | **`About-Project.md v8.0`** | DELTA SYNTH & All Agentic AI | อัปเดตแผนแม่บท `/project-planning` ครบ 12 หัวข้อ, ผนวกรายงานผลการวิจัยเชิงประจักษ์ (6 สมมติฐาน + Taxonomy), บัญญัติมาตรฐานวิศวกรรมถาวร **STD-01 ถึง STD-10**, และรวมประวัติการทำงานครบทุกยุค (51 Commits + 28 History Records) |
